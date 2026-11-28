@@ -8,6 +8,8 @@ import { demoCaregiverId, demoCaregivers, demoPatientId, demoPatients } from './
 import { CaregiverFamily, PatientFamily } from './family'
 import { demoFamilies, emptyFamily } from './family-data'
 import { PatientProfile } from './patient-profile'
+import { CaregiverSchedule, PatientToday } from './schedule'
+import { demoSchedules, emptySchedule, scheduleTimezone, type ScheduleEntry, type ScheduleKind } from './schedule-data'
 import { Workspace } from './workspace'
 import '@fontsource-variable/nunito'
 import './styles.css'
@@ -85,6 +87,7 @@ function Patient() {
       <span className="patient-mark" aria-hidden="true">☀</span>
       <h1>Hello, friend.</h1>
       <p>This is the SmaranSaathi demo.<br />Voice conversation is coming later.</p>
+      <ButtonLink to="/patient/today">See my schedule</ButtonLink>
       <ButtonLink to="/patient/family">See my family</ButtonLink>
       <ButtonLink to="/" secondary>Back to home</ButtonLink>
     </Card>
@@ -99,6 +102,7 @@ const titles: Record<string, string> = {
   '/caregiver': 'Caregiver workspace',
   '/patient': 'Patient demo',
   '/patient/family': 'My family',
+  '/patient/today': 'Today',
   ...Object.fromEntries(adminSections.map(section => [`/admin/${section.path}`, section.title])),
   ...Object.fromEntries(caregiverSections.map(section => [`/caregiver/${section.path}`, section.title])),
 }
@@ -106,7 +110,9 @@ const titles: Record<string, string> = {
 function App() {
   const [caregivers, setCaregivers] = useState(demoCaregivers)
   const [families, setFamilies] = useState(demoFamilies)
+  const [schedules, setSchedules] = useState(demoSchedules)
   const [patients, setPatients] = useState(demoPatients)
+  const demoPatient = patients.find(patient => patient.id === demoPatientId)
   const demoCaregiver = caregivers.find(person => person.id === demoCaregiverId)
   const assignedPatients = patients.filter(patient => patient.caregiverId === demoCaregiverId)
   const { pathname } = useLocation()
@@ -118,6 +124,10 @@ function App() {
     window.scrollTo(0, 0)
     page.current?.focus()
   }, [route])
+
+  function updateSchedule(id: string, kind: ScheduleKind, entries: ScheduleEntry[]) {
+    setSchedules(current => ({ ...current, [id]: { ...(current[id] ?? emptySchedule), [kind]: entries } }))
+  }
 
   return <div ref={page} tabIndex={-1} className="app">
     <Routes>
@@ -137,10 +147,13 @@ function App() {
             patient.id === updated.id ? { ...updated, caregiverId: patient.caregiverId } : patient))} />} />
         <Route path="family" element={<CaregiverFamily patients={assignedPatients} families={families}
           onChange={(id, family) => setFamilies(current => ({ ...current, [id]: family }))} />} />
-        {caregiverSections.filter(section => !['profile', 'family'].includes(section.path)).map(section => <Route key={section.path} path={section.path}
+        {(['routines', 'reminders'] as const).map(kind => <Route key={kind} path={kind}
+          element={<CaregiverSchedule kind={kind} patients={assignedPatients} schedules={schedules} onChange={updateSchedule} />} />)}
+        {caregiverSections.filter(section => !['profile', 'family', 'routines', 'reminders'].includes(section.path)).map(section => <Route key={section.path} path={section.path}
           element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
       <Route path="/patient" element={<Patient />} />
+      <Route path="/patient/today" element={<PatientToday schedule={schedules[demoPatientId] ?? emptySchedule} timeZone={scheduleTimezone(demoPatient)} />} />
       <Route path="/patient/family" element={<PatientFamily family={families[demoPatientId] ?? emptyFamily} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

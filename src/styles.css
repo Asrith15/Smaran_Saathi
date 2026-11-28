@@ -176,3 +176,20 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .patient-family h3 { font-size: 1.65rem; }
 .patient-family summary { cursor: pointer; min-height: 48px; padding-block: .55rem; font-weight: 800; }
 .patient-family .button { min-height: 60px; font-size: 1.15rem; }
+
+.demo-form.schedule-form { max-width: none; }
+.schedule-form .profile-fields { margin-top: 0; }
+.schedule-form .profile-checks label { display: inline-flex; }
+.schedule-action:disabled { opacity: .55; cursor: default; }
+.schedule-record p { white-space: pre-wrap; }
+.today-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .8rem; margin-top: 1rem;
+}
+.today-card { display: grid; gap: .45rem; min-width: 0; overflow-wrap: anywhere; }
+.today-card time { font-weight: 850; color: var(--color-action); font-size: 1.25rem; }
+.today-card h3 { font-size: 1.4rem; }
+.reminder-panel { background: var(--color-sage); overflow-wrap: anywhere; }
+.reminder-panel > h3 { margin-top: .9rem; font-size: 1.5rem; }
+.reminder-panel > p { margin-top: .55rem; font-size: 1.15rem; }
+.reminder-panel .reminder-feedback:empty { margin-top: 0; }
