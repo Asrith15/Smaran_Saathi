@@ -7,7 +7,9 @@
     "preview": "vite preview",
     "server:dev": "node --env-file-if-exists=.env --experimental-strip-types --watch server/index.ts",
     "server:build": "tsc -p server/tsconfig.json",
-    "server:start": "node --env-file-if-exists=.env server/dist/index.js"
+    "server:start": "node --env-file-if-exists=.env server/dist/index.js",
+    "db:migrate": "node --env-file-if-exists=.env --experimental-strip-types server/db-tools.ts migrate",
+    "db:seed": "node --env-file-if-exists=.env --experimental-strip-types server/db-tools.ts seed"
   },
   "type": "module",
   "private": true,
