@@ -1,3 +1,5 @@
+import { usePatientLanguage } from './patient-language'
+import { VoicePreview } from './patient-voice'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
@@ -199,8 +201,19 @@ export function CaregiverSchedule({ kind, patients, schedules, onChange }: {
 }
 
 export function PatientToday({ schedule, timeZone }: { schedule: PatientSchedule; timeZone: string }) {
-  const today = todayIn(timeZone)
+  const { t } = usePatientLanguage()
+  const now = new Date()
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(now)
+  const today = todayIn(timeZone, now)
   const routines = schedule.routines.filter(entry => occursToday(entry, today)).sort((a, b) => a.time.localeCompare(b.time))
+  const currentRoutine = routines.filter(entry => entry.time <= clock).at(-1)
+  const nextRoutine = routines.find(entry => entry.time > clock)
+  const routinePreview = [
+    currentRoutine && `Current activity: ${currentRoutine.title}, ${formatTime(currentRoutine.time)}.`,
+    nextRoutine && `Next activity: ${nextRoutine.title}, ${formatTime(nextRoutine.time)}.`,
+  ].filter(Boolean).join(' ') || 'There are no activities planned for today.'
   const reminders = schedule.reminders.filter(entry => entry.visual && occursToday(entry, today)).sort((a, b) => a.time.localeCompare(b.time))
   const [current, setCurrent] = useState<ScheduleEntry | null>(null)
   const [feedback, setFeedback] = useState('')
@@ -209,17 +222,24 @@ export function PatientToday({ schedule, timeZone }: { schedule: PatientSchedule
 
   return <main className="container patient-family patient-today">
     <Brand />
-    <PageHeader title="Today" description={`${today.weekday} · ${timeZone}`} />
+    <PageHeader title={t('Today')} description={`${today.weekday} · ${timeZone}`} />
+    <Card className="panel patient-voice-stack">
+      <h2>{t('My schedule')}</h2>
+      {currentRoutine && <p><strong>{t('Current activity')}</strong> · {currentRoutine.title} · {formatTime(currentRoutine.time)}</p>}
+      {nextRoutine && <p><strong>{t('Next activity')}</strong> · {nextRoutine.title} · {formatTime(nextRoutine.time)}</p>}
+      {!currentRoutine && !nextRoutine && <p>There are no activities planned for today.</p>}
+      <VoicePreview label="Hear my schedule" text={routinePreview} />
+    </Card>
     <Card className="panel reminder-panel">
-      <h2>Reminder preview</h2>
-      <p>Choose a reminder to try it. This demo sends no alerts.</p>
+      <h2>{t('Reminder preview')}</h2>
+      <p>{t('Choose a reminder to try it. This demo sends no alerts.')}</p>
       {current ? <>
         <h3>{current.title}</h3>
-        <p>{message}</p>
+        <p role="status"><Badge>{t('Voice demo')}</Badge> <span key={repeat} lang="en">{message}</span></p>
         <div className="action-row">
-          <button className="button" type="button" onClick={() => { setCurrent(null); setFeedback('All set.'); setRepeat(0) }}>Done</button>
-          <button className="button button-secondary" type="button" onClick={() => { setCurrent(null); setFeedback('Of course. You can open this reminder again whenever you like.'); setRepeat(0) }}>Remind me later</button>
-          <button className="button button-secondary" type="button" onClick={() => { setFeedback(message); setRepeat(value => value + 1) }}>Repeat</button>
+          <button className="button" type="button" onClick={() => { setCurrent(null); setFeedback('All set.'); setRepeat(0) }}>{t('Done')}</button>
+          <button className="button button-secondary" type="button" onClick={() => { setCurrent(null); setFeedback('Of course. You can open this reminder again whenever you like.'); setRepeat(0) }}>{t('Remind me later')}</button>
+          <button className="button button-secondary" type="button" onClick={() => { setRepeat(value => value + 1) }}>{t('Repeat')}</button>
         </div>
       </> : reminders.length ? <div className="action-row">
         {reminders.map(entry => <button className="button button-secondary" key={entry.id} type="button" onClick={() => {
@@ -227,10 +247,10 @@ export function PatientToday({ schedule, timeZone }: { schedule: PatientSchedule
           setFeedback('')
         }}>{entry.title}</button>)}
       </div> : <p>There are no visual reminders for today.</p>}
-      <p role="status" className="reminder-feedback">{feedback && <span key={repeat}>{feedback}</span>}</p>
+      <p role="status" className="reminder-feedback">{feedback && <span>{feedback}</span>}</p>
     </Card>
     <section aria-labelledby="today-schedule">
-      <h2 id="today-schedule">My schedule</h2>
+      <h2 id="today-schedule">{t('All activities')}</h2>
       {routines.length ? <ul className="today-grid">
         {routines.map(entry => <li key={entry.id} className="card today-card">
           <time dateTime={entry.time}>{formatTime(entry.time)}</time>
@@ -239,6 +259,6 @@ export function PatientToday({ schedule, timeZone }: { schedule: PatientSchedule
         </li>)}
       </ul> : <Card><p>There are no activities planned for today.</p></Card>}
     </section>
-    <ButtonLink to="/patient" secondary>Back to Patient Demo</ButtonLink>
+    <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
   </main>
 }

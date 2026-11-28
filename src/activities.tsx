@@ -1,3 +1,5 @@
+import { usePatientLanguage } from './patient-language'
+import { VoiceAnswer, VoicePreview } from './patient-voice'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -74,11 +76,12 @@ export function CaregiverActivities({ patients, settings, history, onChange }: {
 }
 
 export function PatientActivities({ settings }: { settings: ActivitySettings }) {
+  const { t } = usePatientLanguage()
   const available = activities.filter(activity => settings.enabled[activity.id] !== false)
     .sort((a, b) => Number(!!settings.favorites[b.id]) - Number(!!settings.favorites[a.id]))
   return <main className="container patient-family patient-activities">
     <Brand />
-    <PageHeader title="Activities" description="Choose something you’d like to try." />
+    <PageHeader title={t('Activities')} description={t('Choose something you’d like to try.')} />
     {available.length ? <ul className="activity-grid">{available.map(activity => <li key={activity.id}>
       <Link className={`card activity-link ${activity.tone}`} to={activity.id}>
         <h2>{activity.name}</h2>
@@ -86,20 +89,20 @@ export function PatientActivities({ settings }: { settings: ActivitySettings }) 
         {settings.favorites[activity.id] && <Badge tone="sand">Favorite</Badge>}
       </Link>
     </li>)}</ul> : <Card><p>There are no activities to choose from right now.</p></Card>}
-    <ButtonLink to="/patient" secondary>Back to Patient Demo</ButtonLink>
+    <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
   </main>
 }
 
 function Pictures({ settings, onFinish }: { settings: ActivitySettings; onFinish: () => void }) {
+  const { t } = usePatientLanguage()
   const [deck] = useState(() => matchingDeck(settings.categories))
   const [matched, setMatched] = useState<number[]>([])
   const [open, setOpen] = useState<number[]>([])
   const [feedback, setFeedback] = useState('')
-  const firstCard = useRef<HTMLButtonElement>(null)
 
   function turn(index: number) {
-    if (open.length === 2 || open.includes(index) || matched.includes(index)) return
-    const first = open[0]
+    if (matched.includes(index) || (open.length !== 2 && open.includes(index))) return
+    const first = open.length === 2 ? undefined : open[0]
     if (first === undefined) {
       setOpen([index])
       setFeedback(deck[index][0])
@@ -109,32 +112,35 @@ function Pictures({ settings, onFinish }: { settings: ActivitySettings; onFinish
       setFeedback(`Lovely! You found two ${deck[index][0].toLowerCase()} pictures.`)
     } else {
       setOpen([first, index])
-      setFeedback(`You turned over ${deck[first][0].toLowerCase()} and ${deck[index][0].toLowerCase()}. Let’s look again when you’re ready.`)
+      setFeedback(`You turned over ${deck[first][0].toLowerCase()} and ${deck[index][0].toLowerCase()}. Choose another card whenever you’re ready.`)
     }
   }
 
   return <>
+    <VoicePreview label="Hear the prompt" text="Choose two cards and look for matching pictures. Take your time." />
     <p>Turn over two cards and look for matching pictures.</p>
     <div className="picture-board" role="group" aria-label="Picture cards">
       {deck.map(([name, icon], index) => {
         const found = matched.includes(index)
         const shown = found || open.includes(index)
         return <button className={`picture-card${shown ? ' picture-visible' : ''}`} type="button" key={index}
-          ref={index === deck.findIndex((_, position) => !matched.includes(position)) ? firstCard : undefined}
           aria-label={`Card ${index + 1}: ${shown ? name + (found ? ', paired' : '') : 'face down'}`}
-          aria-disabled={found || shown || open.length === 2} onClick={() => turn(index)}>
+          aria-disabled={found || (open.length !== 2 && shown)} onClick={() => turn(index)}>
           <span aria-hidden="true">{shown ? icon : '✿'}</span>
           <span aria-hidden="true">{shown ? name : 'Turn over'}</span>
         </button>
       })}
     </div>
     <p role="status">{feedback}</p>
-    {open.length === 2 && <button type="button" className="button" onClick={() => {
+    {matched.length < deck.length && <VoiceAnswer response={() => {
+      const first = deck.findIndex((_, index) => !matched.includes(index))
+      const second = deck.findIndex(([name], index) => index !== first && name === deck[first][0])
+      setMatched([...matched, first, second])
       setOpen([])
-      setFeedback('Choose any two cards when you’re ready.')
-      firstCard.current?.focus()
-    }}>Look again</button>}
-    {matched.length === deck.length && <button type="button" className="button" onClick={onFinish}>Finish activity</button>}
+      setFeedback('')
+      return `Lovely! Here are two ${deck[first][0].toLowerCase()} pictures.`
+    }} />}
+    {matched.length === deck.length && <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>}
   </>
 }
 
@@ -145,15 +151,22 @@ const storyChoices = [
 ]
 
 function Story({ onFinish }: { onFinish: () => void }) {
+  const { t } = usePatientLanguage()
   const [ending, setEnding] = useState('')
   return <>
-    <p>In this little story, someone opened the door on a quiet afternoon. A soft breeze came in. What could they do next?</p>
+    <VoicePreview label="Hear the prompt" text="In this little story, someone opened the door on a quiet afternoon. A soft breeze came in. What could they do next?" />
+    <p>What could they do on a quiet afternoon with a soft breeze?</p>
+    <VoiceAnswer response={() => {
+      const choice = storyChoices.find(item => item.result !== ending) ?? storyChoices[0]
+      setEnding(choice.result)
+      return 'Lovely! Let’s see where that choice takes the story.'
+    }} />
     <div className="activity-choices">
       {storyChoices.map(choice => <button type="button" key={choice.label} className="button button-secondary"
         aria-pressed={ending === choice.result} onClick={() => setEnding(choice.result)}>{choice.label}</button>)}
     </div>
     <p role="status">{ending && `Lovely! ${ending}`}</p>
-    {ending && <button type="button" className="button" onClick={onFinish}>Finish activity</button>}
+    {ending && <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>}
   </>
 }
 
@@ -164,9 +177,16 @@ const everydayObjects = [
 ]
 
 function Objects({ onFinish }: { onFinish: () => void }) {
+  const { t } = usePatientLanguage()
   const [selected, setSelected] = useState<typeof everydayObjects[number]>()
   return <>
+    <VoicePreview label="Hear the prompt" text="Would you like to choose an object and explore how people use it?" />
     <p>Choose an object to see one way people use it.</p>
+    <VoiceAnswer response={() => {
+      const object = everydayObjects[(everydayObjects.indexOf(selected ?? everydayObjects[2]) + 1) % everydayObjects.length]
+      setSelected(object)
+      return `Let’s look at the ${object.name.toLowerCase()}. ${object.use}`
+    }} />
     <div className="activity-choices">
       {everydayObjects.map(object => <button type="button" className="button button-secondary" key={object.name}
         aria-pressed={selected === object} onClick={() => setSelected(object)}>
@@ -174,20 +194,26 @@ function Objects({ onFinish }: { onFinish: () => void }) {
       </button>)}
     </div>
     <p role="status">{selected?.use}</p>
-    {selected && <button type="button" className="button" onClick={onFinish}>Finish activity</button>}
+    {selected && <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>}
   </>
 }
 
 function Recall({ settings, onFinish }: { settings: ActivitySettings; onFinish: () => void }) {
+  const { t } = usePatientLanguage()
   const topics = [...settings.categories, ...activityCategories.filter(category => !settings.categories.includes(category))]
   const [index, setIndex] = useState(0)
   return <>
+    <VoicePreview key={index} label="Hear the prompt" text={recallPrompts[topics[index]]} />
     <p role="status">{recallPrompts[topics[index]]}</p>
+    <VoiceAnswer response={() => {
+      setIndex(value => (value + 1) % topics.length)
+      return 'Thank you for taking a moment. We can try another topic whenever you’re ready.'
+    }} />
     <p>You can take a moment, choose another topic, or stop here.</p>
     <div className="activity-choices">
-      <button type="button" className="button" onClick={onFinish}>Finish activity</button>
+      <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>
       <button type="button" className="button button-secondary" onClick={() => setIndex(value => (value + 1) % topics.length)}>Let’s do another</button>
-      <button type="button" className="button button-secondary" onClick={onFinish}>Skip</button>
+      <button type="button" className="button button-secondary" onClick={onFinish}>{t('Skip')}</button>
     </div>
   </>
 }
@@ -197,6 +223,7 @@ function ActivitySession({ activity, settings, onPlay }: {
   settings: ActivitySettings
   onPlay: (activity: ActivityId) => void
 }) {
+  const { t } = usePatientLanguage()
   const [phase, setPhase] = useState<'ready' | 'playing' | 'finished'>('ready')
   const [round, setRound] = useState(0)
   const panelTitle = useRef<HTMLHeadingElement>(null)
@@ -218,17 +245,17 @@ function ActivitySession({ activity, settings, onPlay }: {
     <PageHeader title={activity.name} description={activity.description} />
     <Card className="panel activity-panel">
       <h2 ref={panelTitle} tabIndex={-1}>{phase === 'ready' ? 'Ready when you are' : phase === 'finished' ? 'Thank you for playing' : 'Take your time'}</h2>
-      {phase === 'ready' && <button type="button" className="button" onClick={start}>Start activity</button>}
+      {phase === 'ready' && <button type="button" className="button" onClick={start}>{t('Start activity')}</button>}
       {phase === 'playing' && <div className="activity-play" key={round}>
         {activity.id === 'pictures' && <Pictures settings={settings} onFinish={finish} />}
         {activity.id === 'story' && <Story onFinish={finish} />}
         {activity.id === 'objects' && <Objects onFinish={finish} />}
         {activity.id === 'recall' && <Recall settings={settings} onFinish={finish} />}
-        <button type="button" className="button button-secondary" onClick={finish}>Stop activity</button>
+        <button type="button" className="button button-secondary" onClick={finish}>{t('Stop activity')}</button>
       </div>}
-      {phase === 'finished' && <button type="button" className="button" onClick={start}>Play again</button>}
+      {phase === 'finished' && <button type="button" className="button" onClick={start}>{t('Play again')}</button>}
     </Card>
-    <ButtonLink to="/patient/activities" secondary>Choose an activity</ButtonLink>
+    <ButtonLink to="/patient/activities" secondary>{t('Choose an activity')}</ButtonLink>
   </main>
 }
 

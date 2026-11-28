@@ -1,3 +1,5 @@
+import { usePatientLanguage } from './patient-language'
+import { VoiceAnswer, VoicePreview } from './patient-voice'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { albumCategories, emptyFamily, type AlbumPhoto, type FamilyCollection, type FamilyMember } from './family-data'
@@ -231,13 +233,30 @@ export function CaregiverFamily({ patients, families, onChange }: {
 }
 
 export function PatientFamily({ family }: { family: FamilyCollection }) {
+  const { t } = usePatientLanguage()
   return <main className="container patient-family">
     <Brand />
-    <PageHeader title="My family" description="Your family members and their photos." />
+    <PageHeader title={t('My family')} description={t('Your family members and their photos.')} />
     {family.members.length ? <ul className="family-grid">{family.members.map(member => <li className="card family-card" key={member.id}>
       <Photo file={member.photo} />
       <MemberInfo member={member} simple />
+      <div className="family-card-content patient-voice-stack">
+        <VoicePreview label="Hear family details" text={[member.name, member.relationship, member.preferredName, member.description, member.details].filter(Boolean).join(' · ')} />
+        <VoiceAnswer label="Ask about this person" response={() => [member.name, member.relationship, member.details || member.description || 'No other details are available.'].filter(Boolean).join(' · ')} />
+      </div>
     </li>)}</ul> : <Card><p>There are no family members to show.</p></Card>}
-    <ButtonLink to="/patient" secondary>Back to Patient Demo</ButtonLink>
+    {family.photos.length > 0 && <section className="family-section" aria-label="Photo albums">
+      <h2>{t('Photo albums')}</h2>
+      <ul className="family-grid">{family.photos.map(photo => <li className="card family-card" key={photo.id}>
+        <Photo file={photo.photo} />
+        <div className="family-card-content patient-voice-stack">
+          <h3>{photo.caption || 'Caption not provided'}</h3>
+          {photo.details && <p>{photo.details}</p>}
+          <VoicePreview label="Hear photo details" text={[photo.caption, photo.details].filter(Boolean).join(' · ') || 'Photo details are unavailable.'} />
+          <VoiceAnswer label="Ask about this photo" response={() => photo.details || photo.caption || 'Photo details are unavailable.'} />
+        </div>
+      </li>)}</ul>
+    </section>}
+    <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
   </main>
 }

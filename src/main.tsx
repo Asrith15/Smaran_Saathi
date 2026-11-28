@@ -14,6 +14,7 @@ import { CaregiverActivities, PatientActivities, PatientActivity } from './activ
 import { activities, defaultActivitySettings, type ActivityId, type ActivityPlay, type ActivitySettings } from './activity-data'
 import { CaregiverStories, PatientStories, PatientStory } from './stories'
 import { defaultLibrary, libraryStories, type Story, type StoryLibrary } from './story-data'
+import { PatientLayout, usePatientLanguage } from './patient-language'
 import { VoiceCompanion } from './voice-companion'
 import { Workspace } from './workspace'
 import '@fontsource-variable/nunito'
@@ -86,18 +87,21 @@ function PreviewLogin({ role }: { role: StaffRole }) {
 }
 
 function Patient() {
+  const { t } = usePatientLanguage()
   return <main className="patient container">
     <Brand />
     <Card className="patient-card">
       <span className="patient-mark" aria-hidden="true">☀</span>
-      <h1>Hello, friend.</h1>
-      <p>This is the SmaranSaathi demo.</p>
-      <ButtonLink to="/patient/companion">Open Voice Companion</ButtonLink>
-      <ButtonLink to="/patient/today">See my schedule</ButtonLink>
-      <ButtonLink to="/patient/family">See my family</ButtonLink>
-      <ButtonLink to="/patient/activities">Try an activity</ButtonLink>
-      <ButtonLink to="/patient/stories">Choose a story</ButtonLink>
-      <ButtonLink to="/" secondary>Back to home</ButtonLink>
+      <h1>{t('Hello, friend.')}</h1>
+      <p>{t('This is the SmaranSaathi demo.')}</p>
+      <ButtonLink to="/patient/companion">{t('Open Voice Companion')}</ButtonLink>
+      <nav className="patient-home-options" aria-label={t('Activities')}>
+        <ButtonLink to="/patient/today" secondary>{t('See my schedule')}</ButtonLink>
+        <ButtonLink to="/patient/family" secondary>{t('See my family')}</ButtonLink>
+        <ButtonLink to="/patient/activities" secondary>{t('Try an activity')}</ButtonLink>
+        <ButtonLink to="/patient/stories" secondary>{t('Choose a story')}</ButtonLink>
+      </nav>
+      <ButtonLink to="/" secondary>{t('Back to home')}</ButtonLink>
     </Card>
   </main>
 }
@@ -189,14 +193,16 @@ function App() {
         {caregiverSections.filter(section => section.path === 'settings').map(section => <Route key={section.path} path={section.path}
           element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
-      <Route path="/patient" element={<Patient />} />
-      <Route path="/patient/companion" element={<VoiceCompanion patient={demoPatient} />} />
-      <Route path="/patient/activities" element={<PatientActivities settings={patientActivities} />} />
-      <Route path="/patient/activities/:activityId" element={<PatientActivity settings={patientActivities} onPlay={recordPlay} />} />
-      <Route path="/patient/stories" element={<PatientStories library={patientLibrary} />} />
-      <Route path="/patient/stories/:storyId" element={<PatientStory library={patientLibrary} onPlay={recordStoryPlay} />} />
-      <Route path="/patient/today" element={<PatientToday schedule={schedules[demoPatientId] ?? emptySchedule} timeZone={scheduleTimezone(demoPatient)} />} />
-      <Route path="/patient/family" element={<PatientFamily family={families[demoPatientId] ?? emptyFamily} />} />
+      <Route path="/patient" element={<PatientLayout />}>
+        <Route index element={<Patient />} />
+        <Route path="companion" element={<VoiceCompanion patient={demoPatient} />} />
+        <Route path="activities" element={<PatientActivities settings={patientActivities} />} />
+        <Route path="activities/:activityId" element={<PatientActivity settings={patientActivities} onPlay={recordPlay} />} />
+        <Route path="stories" element={<PatientStories library={patientLibrary} />} />
+        <Route path="stories/:storyId" element={<PatientStory library={patientLibrary} onPlay={recordStoryPlay} />} />
+        <Route path="today" element={<PatientToday schedule={schedules[demoPatientId] ?? emptySchedule} timeZone={scheduleTimezone(demoPatient)} />} />
+        <Route path="family" element={<PatientFamily family={families[demoPatientId] ?? emptyFamily} />} />
+      </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   </div>

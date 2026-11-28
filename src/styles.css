@@ -283,3 +283,29 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .voice-turn p { font-size: clamp(1.15rem, 3vw, 1.4rem); overflow-wrap: anywhere; }
 .voice-prompt { background: var(--color-ivory); }
 .voice-reply { background: var(--color-sage); }
+
+.patient-language-picker { min-height: 100svh; display: grid; align-content: center; max-width: 54rem; padding-block: 2rem; }
+.patient-language-picker .card { display: grid; gap: 1rem; }
+.patient-language-picker h1 { font-size: clamp(2rem, 6vw, 3.75rem); }
+.patient-language-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 11rem),1fr)); gap: .75rem; }
+.patient-language-grid .button { width: 100%; min-height: 76px; display: grid; gap: .2rem; font-size: 1.12rem; }
+.patient-language-grid strong { font-size: 1.33rem; }
+.patient-language-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; padding-top: 1rem; }
+.patient-language-bar .button { min-height: 52px; overflow-wrap: anywhere; }
+.patient-language-bar .button span { margin-inline-start: .35rem; }
+.patient-language-note { font-size: .95rem; text-align: end; margin-top: .45rem; }
+.patient-voice-preview { display: grid; gap: .4rem; justify-items: start; max-width: 100%; }
+.patient-voice-preview .button { min-height: 54px; }
+.patient-voice-preview p:not(:empty) { background: var(--color-sage); border-radius: .75rem; padding: .55rem .8rem; overflow-wrap: anywhere; }
+.patient-voice-preview p:empty { position: absolute; }
+.patient-voice-stack { display: grid; gap: .75rem; }
+.story-narration { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.22rem; }
+.story-player [aria-pressed="true"] { background: var(--color-action); color: white; }
+@media (prefers-reduced-motion: reduce) {
+  .app:has(.patient-language-bar) *, .patient-language-picker * { scroll-behavior: auto; transition: none; animation: none; }
+}
+.patient-home-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; width: 100%; }
+.patient-home-options .button { width: 100%; font-size: 1.05rem; }
+@media (max-width: 430px) {
+  .patient-home-options { grid-template-columns: 1fr; }
+}
