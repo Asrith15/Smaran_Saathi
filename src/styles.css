@@ -193,3 +193,27 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .reminder-panel > h3 { margin-top: .9rem; font-size: 1.5rem; }
 .reminder-panel > p { margin-top: .55rem; font-size: 1.15rem; }
 .reminder-panel .reminder-feedback:empty { margin-top: 0; }
+
+.activity-legend { font-size: 1.45rem; font-weight: 850; line-height: 1.2; }
+.activity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.activity-link { display: grid; gap: .65rem; height: 100%; background: var(--color-sage); }
+.activity-link.sand { background: var(--color-sand); }
+.activity-link.lavender { background: var(--color-lavender); }
+.activity-link h2 { font-size: 1.65rem; }
+.activity-link p, .activity-panel p { font-size: 1.2rem; }
+.activity-link:hover h2 { text-decoration: underline; text-underline-offset: .2em; }
+.activity-panel, .activity-play { display: grid; gap: 1rem; justify-items: start; }
+.activity-play { width: 100%; }
+.activity-play > p:empty { position: absolute; }
+.activity-choices { display: flex; flex-wrap: wrap; gap: .75rem; }
+.activity-choices button { gap: .45rem; }
+.activity-choices [aria-pressed="true"] { background: var(--color-sage); color: var(--color-ink); }
+.picture-board { width: min(100%, 34rem); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+.picture-card {
+  min-height: 5.5rem; aspect-ratio: 1; padding: .3rem; background: var(--color-sage); border: 1px solid var(--color-action);
+  border-radius: .8rem; display: grid; align-content: center; justify-items: center; gap: .15rem; cursor: pointer;
+  font-weight: 850; line-height: 1.2; overflow-wrap: anywhere;
+}
+.picture-card > span:first-child { font-size: clamp(1.5rem, 8vw, 2.7rem); }
+.picture-card.picture-visible { background: var(--color-sand); }
+.picture-card[aria-disabled="true"] { cursor: default; }
