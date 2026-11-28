@@ -14,6 +14,7 @@ import { CaregiverActivities, PatientActivities, PatientActivity } from './activ
 import { activities, defaultActivitySettings, type ActivityId, type ActivityPlay, type ActivitySettings } from './activity-data'
 import { CaregiverStories, PatientStories, PatientStory } from './stories'
 import { defaultLibrary, libraryStories, type Story, type StoryLibrary } from './story-data'
+import { VoiceCompanion } from './voice-companion'
 import { Workspace } from './workspace'
 import '@fontsource-variable/nunito'
 import './styles.css'
@@ -90,7 +91,8 @@ function Patient() {
     <Card className="patient-card">
       <span className="patient-mark" aria-hidden="true">☀</span>
       <h1>Hello, friend.</h1>
-      <p>This is the SmaranSaathi demo.<br />Voice conversation is coming later.</p>
+      <p>This is the SmaranSaathi demo.</p>
+      <ButtonLink to="/patient/companion">Open Voice Companion</ButtonLink>
       <ButtonLink to="/patient/today">See my schedule</ButtonLink>
       <ButtonLink to="/patient/family">See my family</ButtonLink>
       <ButtonLink to="/patient/activities">Try an activity</ButtonLink>
@@ -108,6 +110,7 @@ const titles: Record<string, string> = {
   '/caregiver': 'Caregiver workspace',
   '/patient': 'Patient demo',
   '/patient/family': 'My family',
+  '/patient/companion': 'Voice Companion',
   '/patient/today': 'Today',
   '/patient/activities': 'Activities',
   '/patient/stories': 'Stories',
@@ -187,6 +190,7 @@ function App() {
           element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
       <Route path="/patient" element={<Patient />} />
+      <Route path="/patient/companion" element={<VoiceCompanion patient={demoPatient} />} />
       <Route path="/patient/activities" element={<PatientActivities settings={patientActivities} />} />
       <Route path="/patient/activities/:activityId" element={<PatientActivity settings={patientActivities} onPlay={recordPlay} />} />
       <Route path="/patient/stories" element={<PatientStories library={patientLibrary} />} />
