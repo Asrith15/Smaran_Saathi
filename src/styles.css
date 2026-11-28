@@ -119,3 +119,27 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .sidebar nav a { padding: .65rem; }
   .sidebar-role, .sidebar-home { margin-top: .4rem; }
 }
+
+.profile-heading { display: flex; flex-wrap: wrap; gap: .9rem; align-items: center; }
+.profile-heading > div { flex: 1 1 14rem; min-width: 0; }
+.profile-heading h2 { font-size: clamp(1.45rem, 3vw, 2rem); margin-top: .35rem; overflow-wrap: anywhere; }
+.profile-heading .role-mark { font-size: 1.1rem; }
+.profile-details, .profile-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem 1.5rem; margin-top: 1rem;
+}
+.profile-details dt, .profile-fields label, .profile-fields legend { font-weight: 800; }
+.profile-details dd { margin-top: .2rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.profile-form { display: grid; gap: 1.2rem; min-width: 0; }
+.profile-fields > label, .profile-field { display: grid; gap: .25rem; align-content: start; min-width: 0; }
+.profile-fields input:not([type="checkbox"]), .profile-fields select, .profile-fields textarea {
+  width: 100%; min-height: 48px; padding: .55rem .7rem; border: 1px solid #758880; border-radius: .65rem;
+  background: #fffefa; color: var(--color-ink); font: inherit; font-weight: 650;
+}
+.profile-fields textarea { min-height: 5rem; resize: vertical; }
+.profile-fields textarea:focus-visible { outline: 3px solid var(--color-action); outline-offset: 3px; }
+.profile-wide { grid-column: 1 / -1; }
+.profile-checks { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+.profile-checks label { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; cursor: pointer; }
+.profile-checks input { appearance: auto; accent-color: var(--color-action); width: 1.2rem; height: 1.2rem; flex: none; }
+.profile-form .form-error { color: #862e2e; }

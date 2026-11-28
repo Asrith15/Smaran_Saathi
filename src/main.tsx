@@ -5,6 +5,7 @@ import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
 import { AdminOverview, CaregiverManagement, PatientManagement, SystemStatus, adminSections } from './admin'
 import { CaregiverOverview, CaregiverSection, caregiverSections } from './caregiver'
 import { demoCaregiverId, demoCaregivers, demoPatients } from './demo'
+import { PatientProfile } from './patient-profile'
 import { Workspace } from './workspace'
 import '@fontsource-variable/nunito'
 import './styles.css'
@@ -126,8 +127,11 @@ function App() {
       <Route path="/caregiver/login" element={<PreviewLogin role="caregiver" />} />
       <Route path="/caregiver" element={<Workspace role="caregiver" sections={caregiverSections} />}>
         <Route index element={<CaregiverOverview caregiver={demoCaregiver} patients={assignedPatients} />} />
-        {caregiverSections.map(section => <Route key={section.path} path={section.path}
-          element={<CaregiverSection key={section.path} section={section} patients={assignedPatients} />} />)}
+        <Route path="profile" element={<PatientProfile patients={assignedPatients}
+          onSave={updated => setPatients(current => current.map(patient =>
+            patient.id === updated.id ? { ...updated, caregiverId: patient.caregiverId } : patient))} />} />
+        {caregiverSections.filter(section => section.path !== 'profile').map(section => <Route key={section.path} path={section.path}
+          element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
       <Route path="/patient" element={<Patient />} />
       <Route path="*" element={<Navigate to="/" replace />} />

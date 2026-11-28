@@ -127,7 +127,7 @@ export function PatientManagement({ caregivers, patients, onChange }: {
       <h2>Patient assignments</h2>
       <RecordList empty="No patients match your search.">
         {visible.map(patient => <li className="record" key={patient.id}>
-          <div><h3>{patient.name}</h3><p>Age {patient.age} · {patient.city}</p></div>
+          <div><h3>{patient.name}</h3><p>{[patient.age === undefined ? '' : `Age ${patient.age}`, patient.city].filter(Boolean).join(' · ') || 'Details unset'}</p></div>
           <label>Assigned caregiver <span className="sr-only">for {patient.name}</span>
             <select value={patient.caregiverId} onChange={event => assign(patient, event.target.value)}>
               <option value="">Unassigned</option>
