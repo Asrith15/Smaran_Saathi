@@ -67,7 +67,7 @@ export function usePatientLanguage() {
   return { language, t: (text: string) => language === 'Tamil' ? tamil[text] ?? text : text }
 }
 
-export function PatientLayout() {
+export function PatientLayout({ availability, onRetry }: { availability?: 'loading' | 'error'; onRetry?: () => void }) {
   const [language, setLanguage] = useState<Language | undefined>(() => {
     try {
       const saved = localStorage.getItem(storageKey)
@@ -110,6 +110,13 @@ export function PatientLayout() {
     {language !== 'English' && <p className="container patient-language-note" lang="en">
       {language === 'Tamil' ? 'Some demo content is available in English.' : 'Demo controls and untranslated content are shown in English.'}
     </p>}
-    <Outlet />
+    {availability ? <main className="container patient-family">
+      <Card className="patient-voice-stack">
+        {availability === 'loading' ? <p role="status">Getting things ready…</p>
+          : <><p role="alert">Things are taking a little longer. You can try again when you’re ready.</p>
+            <button className="button" type="button" onClick={onRetry}>Try again</button></>}
+        <ButtonLink to="/" secondary>{t('Back to home')}</ButtonLink>
+      </Card>
+    </main> : <Outlet />}
   </PatientLanguage.Provider>
 }

@@ -16,10 +16,12 @@ export type Story = {
   minutes: number
   illustration: boolean
   sample?: boolean
+  enabled?: boolean
 }
 
 export type StoryLibrary = {
   custom: Story[]
+  samples?: Story[]
   disabled: string[]
   favorites: string[]
   categories: StoryCategory[]
@@ -95,5 +97,5 @@ The three neighbours stayed until the lane was nearly empty. They folded the spa
 ]
 
 export function libraryStories(library: StoryLibrary) {
-  return [...sampleStories, ...library.custom]
+  return [...(library.samples ?? sampleStories), ...library.custom]
 }

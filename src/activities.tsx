@@ -1,3 +1,4 @@
+import type { CatalogEntry } from './api-data'
 import { usePatientLanguage } from './patient-language'
 import { VoiceAnswer, VoicePreview } from './patient-voice'
 import { useEffect, useRef, useState } from 'react'
@@ -10,10 +11,21 @@ import type { DemoPatient } from './demo'
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
 import { RecordList } from './workspace'
 
-export function CaregiverActivities({ patients, settings, history, onChange }: {
+type ActivityOption = { id: ActivityId; name: string; description: string; tone: typeof activities[number]['tone'] }
+
+function playableActivities(catalog?: CatalogEntry[]): ActivityOption[] {
+  if (!catalog) return [...activities]
+  return activities.flatMap(activity => {
+    const entry = catalog.find(item => item.id === activity.id && item.enabled)
+    return entry ? [{ ...activity, name: entry.name, description: entry.description }] : []
+  })
+}
+
+export function CaregiverActivities({ patients, settings, history, catalog, onChange }: {
   patients: DemoPatient[]
   settings: Record<string, ActivitySettings>
   history: Record<string, ActivityPlay[]>
+  catalog?: CatalogEntry[]
   onChange: (patientId: string, settings: ActivitySettings) => void
 }) {
   const [params, setParams] = useSearchParams()
@@ -33,7 +45,7 @@ export function CaregiverActivities({ patients, settings, history, onChange }: {
         <h2>Activity choices</h2>
         <p>Favorites appear first when enabled.</p>
         <RecordList empty="No activities available.">
-          {activities.map(activity => <li className="record" key={activity.id}>
+          {playableActivities(catalog).map(activity => <li className="record" key={activity.id}>
             <div><h3>{activity.name}</h3><p>{activity.description}</p></div>
             <div className="profile-checks">
               <label><input type="checkbox" checked={preferences.enabled[activity.id] !== false}
@@ -66,7 +78,7 @@ export function CaregiverActivities({ patients, settings, history, onChange }: {
         <p>Activity names and dates from this demo session.</p>
         <RecordList empty="No activities played yet.">
           {(history[patient.id] ?? []).map(play => <li className="record" key={play.id}>
-            <div><h3>{activities.find(activity => activity.id === play.activity)?.name}</h3></div>
+            <div><h3>{catalog?.find(activity => activity.id === play.activity)?.name ?? activities.find(activity => activity.id === play.activity)?.name}</h3></div>
             <time dateTime={play.date}>{play.date}</time>
           </li>)}
         </RecordList>
@@ -75,9 +87,9 @@ export function CaregiverActivities({ patients, settings, history, onChange }: {
   </>
 }
 
-export function PatientActivities({ settings }: { settings: ActivitySettings }) {
+export function PatientActivities({ settings, catalog }: { settings: ActivitySettings; catalog?: CatalogEntry[] }) {
   const { t } = usePatientLanguage()
-  const available = activities.filter(activity => settings.enabled[activity.id] !== false)
+  const available = playableActivities(catalog).filter(activity => settings.enabled[activity.id] !== false)
     .sort((a, b) => Number(!!settings.favorites[b.id]) - Number(!!settings.favorites[a.id]))
   return <main className="container patient-family patient-activities">
     <Brand />
@@ -219,7 +231,7 @@ function Recall({ settings, onFinish }: { settings: ActivitySettings; onFinish: 
 }
 
 function ActivitySession({ activity, settings, onPlay }: {
-  activity: typeof activities[number]
+  activity: ActivityOption
   settings: ActivitySettings
   onPlay: (activity: ActivityId) => void
 }) {
@@ -259,12 +271,13 @@ function ActivitySession({ activity, settings, onPlay }: {
   </main>
 }
 
-export function PatientActivity({ settings, onPlay }: {
+export function PatientActivity({ settings, onPlay, catalog }: {
   settings: ActivitySettings
+  catalog?: CatalogEntry[]
   onPlay: (activity: ActivityId) => void
 }) {
   const { activityId } = useParams()
-  const activity = activities.find(entry => entry.id === activityId)
+  const activity = playableActivities(catalog).find(entry => entry.id === activityId)
   if (!activity || settings.enabled[activity.id] === false) return <Navigate to="/patient/activities" replace />
   return <ActivitySession key={activity.id} activity={activity} settings={settings} onPlay={onPlay} />
 }

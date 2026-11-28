@@ -10,10 +10,11 @@ import {
   type PatientSchedule, type Recurrence, type ScheduleEntry, type ScheduleKind,
 } from './schedule-data'
 
-function EntryForm({ entry, kind, onSave, onCancel }: {
+function EntryForm({ entry, kind, onSave, onCancel, connected }: {
   entry?: ScheduleEntry
   kind: ScheduleKind
-  onSave: (entry: ScheduleEntry) => void
+  connected: boolean
+  onSave: (entry: ScheduleEntry) => Promise<void>
   onCancel: () => void
 }) {
   const [frequency, setFrequency] = useState<Recurrence['kind']>(entry?.recurrence.kind ?? 'daily')
@@ -91,7 +92,7 @@ function EntryForm({ entry, kind, onSave, onCancel }: {
       {reminder && <p>Voice and visual choices are demo settings. Enter medication reminders only from the caregiver’s existing instructions.</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="action-row">
-        <button className="button">Save demo changes</button>
+        <button className="button">{connected ? 'Save changes' : 'Save demo changes'}</button>
         <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
       </div>
     </form>
@@ -104,11 +105,12 @@ function recurrenceLabel(recurrence: Recurrence) {
   return 'Daily'
 }
 
-function ScheduleManager({ entries, kind, timeZone, onChange }: {
+function ScheduleManager({ entries, kind, timeZone, onChange, connected }: {
   entries: ScheduleEntry[]
   kind: ScheduleKind
   timeZone: string
-  onChange: (entries: ScheduleEntry[]) => void
+  connected: boolean
+  onChange: (entries: ScheduleEntry[]) => Promise<boolean>
 }) {
   const [editor, setEditor] = useState<{ entry?: ScheduleEntry } | null>(null)
   const [removal, setRemoval] = useState<ScheduleEntry | null>(null)
@@ -120,10 +122,10 @@ function ScheduleManager({ entries, kind, timeZone, onChange }: {
   const today = todayIn(timeZone)
   const visible = entries.filter(entry => filter !== 'today' || occursToday(entry, today)).sort((a, b) => a.time.localeCompare(b.time))
 
-  function save(entry: ScheduleEntry) {
-    onChange(editor?.entry ? entries.map(item => item.id === entry.id ? entry : item) : [...entries, entry])
+  async function save(entry: ScheduleEntry) {
+    if (!await onChange(editor?.entry ? entries.map(item => item.id === entry.id ? entry : item) : [...entries, entry])) return
     setEditor(null)
-    setStatus('Saved for this demo session.')
+    setStatus(connected ? 'Changes saved.' : 'Saved for this demo session.')
   }
 
   return <>
@@ -137,14 +139,14 @@ function ScheduleManager({ entries, kind, timeZone, onChange }: {
       <button className="button schedule-action" type="button" disabled={locked} onClick={() => setEditor({})}>Add {noun}</button>
     </div>
     <p role="status" className="feedback">{status}</p>
-    {editor && <EntryForm entry={editor.entry} kind={kind} onSave={save} onCancel={() => setEditor(null)} />}
+    {editor && <EntryForm connected={connected} entry={editor.entry} kind={kind} onSave={save} onCancel={() => setEditor(null)} />}
     {removal && <Card className="panel">
       <h2>Remove {removal.title}?</h2>
       <div className="action-row">
-        <button className="button" type="button" onClick={() => {
-          onChange(entries.filter(entry => entry.id !== removal.id))
+        <button className="button" type="button" onClick={async () => {
+          if (!await onChange(entries.filter(entry => entry.id !== removal.id))) return
           setRemoval(null)
-          setStatus('Removed from this demo session.')
+          setStatus(connected ? 'Record removed.' : 'Removed from this demo session.')
         }}>Confirm removal</button>
         <button className="button button-secondary" type="button" onClick={() => setRemoval(null)}>Cancel removal</button>
       </div>
@@ -163,8 +165,8 @@ function ScheduleManager({ entries, kind, timeZone, onChange }: {
           <Badge tone={entry.enabled ? 'sage' : 'sand'}>{entry.enabled ? 'Enabled' : 'Disabled'}</Badge>
           <div className="action-row">
             <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Edit ${entry.title}`} onClick={() => setEditor({ entry })}>Edit</button>
-            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`${entry.enabled ? 'Disable' : 'Enable'} ${entry.title}`} onClick={() => {
-              onChange(entries.map(item => item.id === entry.id ? { ...item, enabled: !item.enabled } : item))
+            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`${entry.enabled ? 'Disable' : 'Enable'} ${entry.title}`} onClick={async () => {
+              if (!await onChange(entries.map(item => item.id === entry.id ? { ...item, enabled: !item.enabled } : item))) return
               setStatus(`${entry.title} ${entry.enabled ? 'disabled' : 'enabled'}.`)
             }}>{entry.enabled ? 'Disable' : 'Enable'}</button>
             <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Remove ${entry.title}`} onClick={() => setRemoval(entry)}>Remove</button>
@@ -175,11 +177,12 @@ function ScheduleManager({ entries, kind, timeZone, onChange }: {
   </>
 }
 
-export function CaregiverSchedule({ kind, patients, schedules, onChange }: {
+export function CaregiverSchedule({ kind, patients, schedules, onChange, connected }: {
   kind: ScheduleKind
   patients: DemoPatient[]
   schedules: Record<string, PatientSchedule>
-  onChange: (id: string, kind: ScheduleKind, entries: ScheduleEntry[]) => void
+  connected: boolean
+  onChange: (id: string, kind: ScheduleKind, entries: ScheduleEntry[]) => Promise<boolean>
 }) {
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
@@ -194,7 +197,7 @@ export function CaregiverSchedule({ kind, patients, schedules, onChange }: {
           {patients.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
       </div></div>
-      <ScheduleManager key={`${patient.id}-${kind}`} entries={(schedules[patient.id] ?? emptySchedule)[kind]}
+      <ScheduleManager connected={connected} key={`${patient.id}-${kind}`} entries={(schedules[patient.id] ?? emptySchedule)[kind]}
         kind={kind} timeZone={scheduleTimezone(patient)} onChange={entries => onChange(patient.id, kind, entries)} />
     </> : <Card><p>There are no assigned patients to show.</p></Card>}
   </>

@@ -4,7 +4,10 @@ import { Badge, Brand, Card } from './ui'
 
 type Section = { path: string; title: string }
 
-export function Workspace({ role, sections }: { role: 'admin' | 'caregiver'; sections: Section[] }) {
+export function Workspace({ role, sections, connected, pending, error, blocked, onRetry, reloadRequired }: {
+  role: 'admin' | 'caregiver'; sections: Section[]; connected?: boolean; pending?: boolean
+  reloadRequired?: boolean; error?: string; blocked?: 'loading' | 'error'; onRetry?: () => void
+}) {
   const name = role === 'admin' ? 'Admin' : 'Caregiver'
   return <div className={`workspace workspace-${role}`}>
     <aside className="sidebar">
@@ -19,10 +22,17 @@ export function Workspace({ role, sections }: { role: 'admin' | 'caregiver'; sec
     <main className="workspace-main">
       <div className="workspace-content">
         <div className="demo-notice">
-          <Badge tone={role === 'admin' ? 'lavender' : 'sand'}>Demo mode</Badge>
-          <p>Sample data. Changes reset when you reload.</p>
+          <Badge tone={role === 'admin' ? 'lavender' : 'sand'}>{connected ? 'Local database' : 'Demo mode'}</Badge>
+          <p>{connected ? 'Changes persist in PostgreSQL. Playback history is session-only.'
+            : blocked ? 'Connecting to the local API.' : 'Sample data. Changes reset when you reload.'}</p>
         </div>
-        <Outlet />
+        {error && <p role="alert">{error}</p>}
+        {reloadRequired && <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>Reload records</button>}
+        {pending && <p role="status">Saving changes…</p>}
+        {blocked === 'loading' ? <Card><p role="status">Loading patient records…</p></Card>
+          : blocked === 'error' ? <Card className="panel"><p role="alert">Patient records could not be loaded. Check the local API, database, and demo seed.</p>
+            <button className="button button-secondary" type="button" onClick={onRetry}>Try again</button></Card>
+          : <fieldset className="workspace-fields" disabled={pending || reloadRequired}><Outlet /></fieldset>}
       </div>
     </main>
   </div>

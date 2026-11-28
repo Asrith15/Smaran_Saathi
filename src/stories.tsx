@@ -25,9 +25,10 @@ function StoryIllustration({ story }: { story: Story }) {
   </div>
 }
 
-function StoryForm({ story, onSave, onCancel }: {
+function StoryForm({ story, onSave, onCancel, connected }: {
   story?: Story
-  onSave: (story: Story) => void
+  connected: boolean
+  onSave: (story: Story) => Promise<void>
   onCancel: () => void
 }) {
   const [error, setError] = useState('')
@@ -44,7 +45,7 @@ function StoryForm({ story, onSave, onCancel }: {
       setError('Enter a title, story text, language, category, and duration from 1 to 60 minutes.')
       return
     }
-    onSave({ id: story?.id ?? crypto.randomUUID(), title, content, language, category, minutes, illustration: data.has('illustration') })
+    onSave({ id: story?.id ?? crypto.randomUUID(), title, content, language, category, minutes, illustration: data.has('illustration'), enabled: story?.enabled })
   }
 
   return <Card className="panel">
@@ -67,14 +68,14 @@ function StoryForm({ story, onSave, onCancel }: {
       <p>Use fictional content for family-themed stories.</p>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="action-row">
-        <button className="button">Save demo story</button>
+        <button className="button">{connected ? 'Save story' : 'Save demo story'}</button>
         <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
       </div>
     </form>
   </Card>
 }
 
-function LibraryManager({ library, onChange }: { library: StoryLibrary; onChange: (library: StoryLibrary) => void }) {
+function LibraryManager({ library, onChange, connected }: { library: StoryLibrary; onChange: (library: StoryLibrary) => Promise<boolean>; connected: boolean }) {
   const [query, setQuery] = useState('')
   const [language, setLanguage] = useState('')
   const [category, setCategory] = useState('')
@@ -87,11 +88,11 @@ function LibraryManager({ library, onChange }: { library: StoryLibrary; onChange
     && (!category || story.category === category)
     && story.title.toLowerCase().includes(query.trim().toLowerCase()))
 
-  function save(story: Story) {
+  async function save(story: Story) {
     const custom = editor?.story ? library.custom.map(entry => entry.id === story.id ? story : entry) : [...library.custom, story]
-    onChange({ ...library, custom })
+    if (!await onChange({ ...library, custom })) return
     setEditor(null)
-    setStatus('Story saved for this demo session.')
+    setStatus(connected ? 'Story saved.' : 'Story saved for this demo session.')
   }
 
   return <>
@@ -111,15 +112,15 @@ function LibraryManager({ library, onChange }: { library: StoryLibrary; onChange
       <button className="button schedule-action" type="button" disabled={locked} onClick={() => setEditor({})}>Add custom story</button>
     </div>
     <p role="status" className="feedback">{status}</p>
-    {editor && <StoryForm story={editor.story} onSave={save} onCancel={() => setEditor(null)} />}
+    {editor && <StoryForm connected={connected} story={editor.story} onSave={save} onCancel={() => setEditor(null)} />}
     {removal && <Card className="panel">
       <h2>Remove {removal.title}?</h2>
       <div className="action-row">
-        <button className="button" type="button" onClick={() => {
-          onChange({ ...library, custom: library.custom.filter(story => story.id !== removal.id),
-            disabled: library.disabled.filter(id => id !== removal.id), favorites: library.favorites.filter(id => id !== removal.id) })
+        <button className="button" type="button" onClick={async () => {
+          if (!await onChange({ ...library, custom: library.custom.filter(story => story.id !== removal.id),
+            disabled: library.disabled.filter(id => id !== removal.id), favorites: library.favorites.filter(id => id !== removal.id) })) return
           setRemoval(null)
-          setStatus('Story removed from this demo session.')
+          setStatus(connected ? 'Story removed.' : 'Story removed from this demo session.')
         }}>Confirm removal</button>
         <button className="button button-secondary" type="button" onClick={() => setRemoval(null)}>Cancel removal</button>
       </div>
@@ -133,7 +134,7 @@ function LibraryManager({ library, onChange }: { library: StoryLibrary; onChange
             <details><summary>Read story text</summary><StoryText story={story} /></details>
           </div>
           <div className="profile-checks">
-            <label><input type="checkbox" checked={!library.disabled.includes(story.id)} disabled={locked} aria-label={`Enable ${story.title}`}
+            <label><input type="checkbox" checked={story.enabled !== false && !library.disabled.includes(story.id)} disabled={locked || story.enabled === false} aria-label={`Enable ${story.title}`}
               onChange={() => onChange({ ...library, disabled: toggleValue(library.disabled, story.id) })} /> Enabled</label>
             <label><input type="checkbox" checked={library.favorites.includes(story.id)} disabled={locked} aria-label={`Favorite ${story.title}`}
               onChange={() => onChange({ ...library, favorites: toggleValue(library.favorites, story.id) })} /> Favorite</label>
@@ -171,10 +172,11 @@ function LibraryManager({ library, onChange }: { library: StoryLibrary; onChange
   </>
 }
 
-export function CaregiverStories({ patients, libraries, onChange }: {
+export function CaregiverStories({ patients, libraries, onChange, connected }: {
   patients: DemoPatient[]
   libraries: Record<string, StoryLibrary>
-  onChange: (id: string, library: StoryLibrary) => void
+  connected: boolean
+  onChange: (id: string, library: StoryLibrary) => Promise<boolean>
 }) {
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
@@ -187,7 +189,7 @@ export function CaregiverStories({ patients, libraries, onChange }: {
           {patients.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
       </div></div>
-      <LibraryManager key={patient.id} library={libraries[patient.id] ?? defaultLibrary} onChange={library => onChange(patient.id, library)} />
+      <LibraryManager connected={connected} key={patient.id} library={libraries[patient.id] ?? defaultLibrary} onChange={library => onChange(patient.id, library)} />
     </> : <Card><p>There are no assigned patients to show.</p></Card>}
   </>
 }
@@ -207,7 +209,7 @@ export function PatientStories({ library }: { library: StoryLibrary }) {
       + Number(library.languages.includes(story.language)) * 2
       + Number(library.categories.includes(story.category))
   }
-  const stories = libraryStories(library).filter(story => !library.disabled.includes(story.id))
+  const stories = libraryStories(library).filter(story => story.enabled !== false && !library.disabled.includes(story.id))
     .sort((a, b) => priority(b) - priority(a))
   return <main className="container patient-family patient-stories">
     <Brand />
@@ -313,6 +315,6 @@ function StoryPlayer({ story, onPlay }: { story: Story; onPlay: (story: Story) =
 export function PatientStory({ library, onPlay }: { library: StoryLibrary; onPlay: (story: Story) => void }) {
   const { storyId } = useParams()
   const story = libraryStories(library).find(entry => entry.id === storyId)
-  if (!story || library.disabled.includes(story.id)) return <Navigate to="/patient/stories" replace />
+  if (!story || story.enabled === false || library.disabled.includes(story.id)) return <Navigate to="/patient/stories" replace />
   return <StoryPlayer key={story.id} story={story} onPlay={onPlay} />
 }

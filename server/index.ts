@@ -1,4 +1,5 @@
 import express from 'express'
+import { api, apiErrors } from './api.ts'
 import { checkDatabase, database } from './database.ts'
 
 const host = process.env.SERVER_HOST ?? '127.0.0.1'
@@ -19,6 +20,9 @@ app.get('/api/health', async (_request, response) => {
     response.status(503).json({ status: 'degraded', database: 'unavailable' })
   }
 })
+
+app.use('/api', express.json({ limit: '64kb' }), api)
+app.use(apiErrors)
 
 const server = app.listen(port, host, () => {
   console.log(`SmaranSaathi API listening on ${host}:${port}`)

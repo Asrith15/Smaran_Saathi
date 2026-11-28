@@ -37,9 +37,11 @@ function MemberInfo({ member, simple = false }: { member: FamilyMember; simple?:
 
 type Editor = { kind: 'member'; entry?: FamilyMember } | { kind: 'photo'; entry?: AlbumPhoto }
 
-function FamilyForm({ editor, onSave, onCancel }: {
+function FamilyForm({ editor, onSave, onCancel, connected, members }: {
   editor: Editor
-  onSave: (entry: FamilyMember | AlbumPhoto) => void
+  onSave: (entry: FamilyMember | AlbumPhoto) => Promise<void>
+  connected: boolean
+  members: FamilyMember[]
   onCancel: () => void
 }) {
   const [error, setError] = useState('')
@@ -90,11 +92,16 @@ function FamilyForm({ editor, onSave, onCancel }: {
     const id = editor.entry?.id ?? crypto.randomUUID()
     const details = value('details')
     if (editor.kind === 'member') {
-      onSave({ id, name, relationship, preferredName: value('preferredName'), description: value('description'), details, photo })
+      await onSave({ id, name, relationship, preferredName: value('preferredName'), description: value('description'), details, photo })
+      setPending(false)
       return
     }
     const album = albumCategories.find(category => category === value('album'))
-    if (album) onSave({ id, album, caption: value('caption'), details, photo })
+    if (album) await onSave({
+      id, album, caption: value('caption'), details, photo,
+      storageRef: value('storageRef'), familyMemberId: value('familyMemberId') || null,
+    })
+    setPending(false)
   }
 
   return <Card className="panel">
@@ -116,12 +123,23 @@ function FamilyForm({ editor, onSave, onCancel }: {
           <label>Caption<input name="caption" maxLength={160} defaultValue={galleryPhoto?.caption} /></label>
         </>}
         <label>Details{editor.kind === 'member' ? ' and topics' : ''} (optional)<textarea name="details" maxLength={1000} defaultValue={editor.entry?.details} /></label>
+        {connected ? editor.kind === 'photo' && <>
+          <label>Storage reference (optional)<input name="storageRef" maxLength={500} defaultValue={galleryPhoto?.storageRef} /></label>
+          <div className="field"><label htmlFor="photo-member">Linked family member (optional)</label>
+            <select id="photo-member" name="familyMemberId" defaultValue={galleryPhoto?.familyMemberId ?? ''}>
+              <option value="">None</option>
+              {members.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+            </select>
+          </div>
+          <p>Save photo details and a reference. The gallery displays a placeholder.</p>
+        </> : <>
         <label>Photo (optional)<input type="file" name="photo" accept={imageTypes.join(',')} aria-describedby="family-photo-help" /></label>
         <p id="family-photo-help">JPEG, PNG, or WebP up to 5 MB. Selected images stay in this browser session.</p>
         {currentPhoto && <div className="profile-checks"><label><input type="checkbox" name="removePhoto" /> Remove existing image</label></div>}
+        </>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="action-row">
-          <button className="button">{pending ? 'Checking photo…' : 'Save demo changes'}</button>
+          <button className="button">{pending ? 'Checking photo…' : connected ? 'Save changes' : 'Save demo changes'}</button>
           <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
         </div>
       </fieldset>
@@ -129,7 +147,7 @@ function FamilyForm({ editor, onSave, onCancel }: {
   </Card>
 }
 
-function FamilyManager({ family, onChange }: { family: FamilyCollection; onChange: (family: FamilyCollection) => void }) {
+function FamilyManager({ family, onChange, connected }: { family: FamilyCollection; connected: boolean; onChange: (family: FamilyCollection) => Promise<boolean> }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [removal, setRemoval] = useState<Editor | null>(null)
   const [query, setQuery] = useState('')
@@ -140,32 +158,31 @@ function FamilyManager({ family, onChange }: { family: FamilyCollection; onChang
     .some(value => value.toLowerCase().includes(search)))
   const photos = family.photos.filter(photo => album === 'all' || photo.album === album)
 
-  function save(entry: FamilyMember | AlbumPhoto) {
-    if ('name' in entry) {
-      onChange({ ...family, members: editor?.entry ? family.members.map(member => member.id === entry.id ? entry : member) : [...family.members, entry] })
-    } else {
-      onChange({ ...family, photos: editor?.entry ? family.photos.map(photo => photo.id === entry.id ? entry : photo) : [...family.photos, entry] })
-    }
-    setStatus(editor?.entry ? 'Demo changes saved.' : 'Added to this demo session.')
+  async function save(entry: FamilyMember | AlbumPhoto) {
+    const updated = 'name' in entry
+      ? { ...family, members: editor?.entry ? family.members.map(member => member.id === entry.id ? entry : member) : [...family.members, entry] }
+      : { ...family, photos: editor?.entry ? family.photos.map(photo => photo.id === entry.id ? entry : photo) : [...family.photos, entry] }
+    if (!await onChange(updated)) return
+    setStatus(connected ? 'Changes saved.' : editor?.entry ? 'Demo changes saved.' : 'Added to this demo session.')
     setEditor(null)
   }
 
-  function remove() {
+  async function remove() {
     if (!removal?.entry) return
     const id = removal.entry.id
-    onChange(removal.kind === 'member'
+    if (!await onChange(removal.kind === 'member'
       ? { ...family, members: family.members.filter(member => member.id !== id) }
-      : { ...family, photos: family.photos.filter(photo => photo.id !== id) })
-    setStatus('Removed from this demo session.')
+      : { ...family, photos: family.photos.filter(photo => photo.id !== id) })) return
+    setStatus(connected ? 'Record removed.' : 'Removed from this demo session.')
     setRemoval(null)
   }
 
   return <>
     <p role="status" className="feedback">{status}</p>
-    {editor && <FamilyForm editor={editor} onSave={save} onCancel={() => setEditor(null)} />}
+    {editor && <FamilyForm connected={connected} members={family.members} editor={editor} onSave={save} onCancel={() => setEditor(null)} />}
     {removal && <Card className="panel">
       <h2>Remove {removal.kind === 'member' ? removal.entry?.name : 'this album photo'}?</h2>
-      <p>This removes the entry from the current demo session.</p>
+      <p>{connected ? 'This removes the saved record.' : 'This removes the entry from the current demo session.'}</p>
       <div className="action-row">
         <button className="button" type="button" onClick={remove}>Confirm removal</button>
         <button className="button button-secondary" type="button" onClick={() => setRemoval(null)}>Cancel removal</button>
@@ -199,6 +216,7 @@ function FamilyManager({ family, onChange }: { family: FamilyCollection; onChang
         <Photo file={photo.photo} />
         <div className="family-card-content">
           <Badge>{photo.album}</Badge>
+          {connected && photo.storageRef && <p>Storage reference: {photo.storageRef}</p>}
           <h3>{photo.caption || 'Caption not provided'}</h3>
           <p>{photo.details || 'Details not provided'}</p>
           <div className="action-row">
@@ -211,10 +229,11 @@ function FamilyManager({ family, onChange }: { family: FamilyCollection; onChang
   </>
 }
 
-export function CaregiverFamily({ patients, families, onChange }: {
+export function CaregiverFamily({ patients, families, onChange, connected }: {
   patients: DemoPatient[]
   families: Record<string, FamilyCollection>
-  onChange: (patientId: string, family: FamilyCollection) => void
+  connected: boolean
+  onChange: (patientId: string, family: FamilyCollection) => Promise<boolean>
 }) {
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
@@ -227,7 +246,7 @@ export function CaregiverFamily({ patients, families, onChange }: {
           {patients.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
       </div></div>
-      <FamilyManager key={patient.id} family={families[patient.id] ?? emptyFamily} onChange={family => onChange(patient.id, family)} />
+      <FamilyManager connected={connected} key={patient.id} family={families[patient.id] ?? emptyFamily} onChange={family => onChange(patient.id, family)} />
     </> : <Card><p>There are no assigned patients to show.</p></Card>}
   </>
 }

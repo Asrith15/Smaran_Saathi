@@ -309,3 +309,5 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 @media (max-width: 430px) {
   .patient-home-options { grid-template-columns: 1fr; }
 }
+
+.workspace-fields { display: grid; gap: 1.3rem; min-inline-size: 0; }

@@ -14,6 +14,8 @@ export type FamilyMember = {
 
 export type AlbumPhoto = {
   id: string
+  storageRef?: string
+  familyMemberId?: string | null
   album: typeof albumCategories[number]
   photo: File | null
   caption: string

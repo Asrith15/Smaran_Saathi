@@ -44,9 +44,10 @@ function SelectField({ label, name, value, options }: { label: string; name: str
   </div>
 }
 
-function ProfileForm({ patient, onSave, onCancel, onReset }: {
+function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
   patient: DemoPatient
-  onSave: (patient: DemoPatient) => void
+  onSave: (patient: DemoPatient) => Promise<boolean>
+  connected: boolean
   onCancel: () => void
   onReset: () => void
 }) {
@@ -151,14 +152,14 @@ function ProfileForm({ patient, onSave, onCancel, onReset }: {
     </Card>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="action-row">
-      <button className="button">Save demo changes</button>
+      <button className="button">{connected ? 'Save profile' : 'Save demo changes'}</button>
       <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
       <button type="reset" className="button button-secondary">Reset form</button>
     </div>
   </form>
 }
 
-function PatientRecord({ patient, onSave }: { patient: DemoPatient; onSave: (patient: DemoPatient) => void }) {
+function PatientRecord({ patient, onSave, connected }: { patient: DemoPatient; connected: boolean; onSave: (patient: DemoPatient) => Promise<boolean> }) {
   const [editing, setEditing] = useState(false)
   const [formVersion, setFormVersion] = useState(0)
   const [status, setStatus] = useState('')
@@ -167,25 +168,26 @@ function PatientRecord({ patient, onSave }: { patient: DemoPatient; onSave: (pat
   return <>
     <Card className="profile-heading">
       <span className="role-mark sage" aria-hidden="true">{initials}</span>
-      <div><Badge>Sample profile</Badge><h2>{patient.name}</h2></div>
+      <div><Badge>{connected ? 'Patient profile' : 'Sample profile'}</Badge><h2>{patient.name}</h2></div>
       {!editing && <button className="button" type="button" onClick={() => {
         setStatus('')
         setEditing(true)
       }}>Edit profile</button>}
     </Card>
     <p role="status" className="feedback">{status}</p>
-    {editing ? <ProfileForm key={formVersion} patient={patient} onReset={() => setFormVersion(version => version + 1)} onCancel={() => {
+    {editing ? <ProfileForm connected={connected} key={formVersion} patient={patient} onReset={() => setFormVersion(version => version + 1)} onCancel={() => {
       setEditing(false)
       setStatus('Edits discarded.')
-    }} onSave={updated => {
-      onSave(updated)
+    }} onSave={async updated => {
+      if (!await onSave(updated)) return false
       setEditing(false)
-      setStatus('Profile saved for this demo session.')
+      setStatus(connected ? 'Profile saved.' : 'Profile saved for this demo session.')
+      return true
     }} /> : <ProfileSummary patient={patient} />}
   </>
 }
 
-export function PatientProfile({ patients, onSave }: { patients: DemoPatient[]; onSave: (patient: DemoPatient) => void }) {
+export function PatientProfile({ patients, onSave, connected }: { patients: DemoPatient[]; connected: boolean; onSave: (patient: DemoPatient) => Promise<boolean> }) {
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
 
@@ -200,7 +202,7 @@ export function PatientProfile({ patients, onSave }: { patients: DemoPatient[]; 
           </select>
         </div>
       </div>
-      <PatientRecord key={patient.id} patient={patient} onSave={onSave} />
+      <PatientRecord connected={connected} key={patient.id} patient={patient} onSave={onSave} />
     </> : <Card><p>There are no assigned patients to show.</p></Card>}
   </>
 }

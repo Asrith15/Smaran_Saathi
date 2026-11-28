@@ -1,3 +1,4 @@
+import { useApiData } from './api-data'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
@@ -124,6 +125,7 @@ const titles: Record<string, string> = {
 }
 
 function App() {
+  const api = useApiData()
   const [caregivers, setCaregivers] = useState(demoCaregivers)
   const [families, setFamilies] = useState(demoFamilies)
   const [schedules, setSchedules] = useState(demoSchedules)
@@ -131,11 +133,21 @@ function App() {
   const [activityHistory, setActivityHistory] = useState<Record<string, ActivityPlay[]>>({})
   const [storyLibraries, setStoryLibraries] = useState<Record<string, StoryLibrary>>({})
   const [patients, setPatients] = useState(demoPatients)
-  const demoPatient = patients.find(patient => patient.id === demoPatientId)
-  const patientLibrary = storyLibraries[demoPatientId] ?? defaultLibrary
-  const patientActivities = activitySettings[demoPatientId] ?? defaultActivitySettings
-  const demoCaregiver = caregivers.find(person => person.id === demoCaregiverId)
-  const assignedPatients = patients.filter(patient => patient.caregiverId === demoCaregiverId)
+  const data = api.state.mode === 'api' ? api.state.data : undefined
+  const patientId = data?.patientId ?? demoPatientId
+  const demoPatient = (data?.patients ?? patients).find(patient => patient.id === patientId)
+  const demoCaregiver = data?.caregiver ?? caregivers.find(person => person.id === demoCaregiverId)
+  const assignedPatients = (data?.patients ?? patients).filter(patient => patient.caregiverId === demoCaregiver?.id)
+  const apiRecords = Object.entries(data?.records ?? {})
+  const caregiverFamilies = data ? Object.fromEntries(apiRecords.map(([id, record]) => [id, record.family])) : families
+  const caregiverSchedules = data ? Object.fromEntries(apiRecords.map(([id, record]) => [id, record.schedule])) : schedules
+  const caregiverActivities = data ? Object.fromEntries(apiRecords.map(([id, record]) => [id, record.activity])) : activitySettings
+  const caregiverLibraries = data ? Object.fromEntries(apiRecords.map(([id, record]) => [
+    id, { ...record.library, history: storyLibraries[id]?.history ?? [] },
+  ])) : storyLibraries
+  const patientLibrary = caregiverLibraries[patientId] ?? defaultLibrary
+  const patientActivities = caregiverActivities[patientId] ?? defaultActivitySettings
+  const blocked = api.state.mode === 'loading' || api.state.mode === 'error' ? api.state.mode : undefined
   const { pathname } = useLocation()
   const route = pathname.replace(/\/+$/, '') || '/'
   const page = useRef<HTMLDivElement>(null)
@@ -149,20 +161,22 @@ function App() {
     page.current?.focus()
   }, [route, title])
 
-  function updateSchedule(id: string, kind: ScheduleKind, entries: ScheduleEntry[]) {
+  async function updateSchedule(id: string, kind: ScheduleKind, entries: ScheduleEntry[]) {
+    if (data) return api.saveSchedule(id, kind, entries)
     setSchedules(current => ({ ...current, [id]: { ...(current[id] ?? emptySchedule), [kind]: entries } }))
+    return true
   }
 
   function recordPlay(activity: ActivityId) {
     const play = { id: crypto.randomUUID(), activity, date: todayIn(scheduleTimezone(demoPatient)).date }
-    setActivityHistory(current => ({ ...current, [demoPatientId]: [play, ...(current[demoPatientId] ?? [])] }))
+    setActivityHistory(current => ({ ...current, [patientId]: [play, ...(current[patientId] ?? [])] }))
   }
 
   function recordStoryPlay(story: Story) {
     const play = { id: crypto.randomUUID(), title: story.title }
     setStoryLibraries(current => {
-      const library = current[demoPatientId] ?? defaultLibrary
-      return { ...current, [demoPatientId]: { ...library, history: [play, ...library.history] } }
+      const library = current[patientId] ?? defaultLibrary
+      return { ...current, [patientId]: { ...library, history: [play, ...library.history] } }
     })
   }
 
@@ -177,31 +191,46 @@ function App() {
         <Route path="system-status" element={<SystemStatus />} />
       </Route>
       <Route path="/caregiver/login" element={<PreviewLogin role="caregiver" />} />
-      <Route path="/caregiver" element={<Workspace role="caregiver" sections={caregiverSections} />}>
+      <Route path="/caregiver" element={<Workspace role="caregiver" sections={caregiverSections} connected={!!data} pending={api.pending} reloadRequired={api.reloadRequired} error={api.error} blocked={blocked} onRetry={api.retry} />}>
         <Route index element={<CaregiverOverview caregiver={demoCaregiver} patients={assignedPatients} />} />
         <Route path="profile" element={<PatientProfile patients={assignedPatients}
-          onSave={updated => setPatients(current => current.map(patient =>
-            patient.id === updated.id ? { ...updated, caregiverId: patient.caregiverId } : patient))} />} />
-        <Route path="family" element={<CaregiverFamily patients={assignedPatients} families={families}
-          onChange={(id, family) => setFamilies(current => ({ ...current, [id]: family }))} />} />
+          connected={!!data} onSave={async updated => {
+            if (data) return api.saveProfile(updated)
+            setPatients(current => current.map(patient =>
+              patient.id === updated.id ? { ...updated, caregiverId: patient.caregiverId } : patient))
+            return true
+          }} />} />
+        <Route path="family" element={<CaregiverFamily patients={assignedPatients} families={caregiverFamilies} connected={!!data}
+          onChange={async (id, family) => {
+            if (data) return api.saveFamily(id, family)
+            setFamilies(current => ({ ...current, [id]: family }))
+            return true
+          }} />} />
         {(['routines', 'reminders'] as const).map(kind => <Route key={kind} path={kind}
-          element={<CaregiverSchedule kind={kind} patients={assignedPatients} schedules={schedules} onChange={updateSchedule} />} />)}
-        <Route path="activities" element={<CaregiverActivities patients={assignedPatients} settings={activitySettings}
-          history={activityHistory} onChange={(id, settings) => setActivitySettings(current => ({ ...current, [id]: settings }))} />} />
-        <Route path="stories" element={<CaregiverStories patients={assignedPatients} libraries={storyLibraries}
-          onChange={(id, library) => setStoryLibraries(current => ({ ...current, [id]: library }))} />} />
+          element={<CaregiverSchedule kind={kind} patients={assignedPatients} schedules={caregiverSchedules} connected={!!data} onChange={updateSchedule} />} />)}
+        <Route path="activities" element={<CaregiverActivities patients={assignedPatients} settings={caregiverActivities} catalog={data?.catalog}
+          history={activityHistory} onChange={(id, settings) => {
+            if (data) return void api.saveActivity(id, settings)
+            setActivitySettings(current => ({ ...current, [id]: settings }))
+          }} />} />
+        <Route path="stories" element={<CaregiverStories patients={assignedPatients} libraries={caregiverLibraries} connected={!!data}
+          onChange={async (id, library) => {
+            if (data) return api.saveLibrary(id, library)
+            setStoryLibraries(current => ({ ...current, [id]: library }))
+            return true
+          }} />} />
         {caregiverSections.filter(section => section.path === 'settings').map(section => <Route key={section.path} path={section.path}
           element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
-      <Route path="/patient" element={<PatientLayout />}>
+      <Route path="/patient" element={<PatientLayout availability={blocked} onRetry={api.retry} />}>
         <Route index element={<Patient />} />
         <Route path="companion" element={<VoiceCompanion patient={demoPatient} />} />
-        <Route path="activities" element={<PatientActivities settings={patientActivities} />} />
-        <Route path="activities/:activityId" element={<PatientActivity settings={patientActivities} onPlay={recordPlay} />} />
+        <Route path="activities" element={<PatientActivities catalog={data?.catalog} settings={patientActivities} />} />
+        <Route path="activities/:activityId" element={<PatientActivity catalog={data?.catalog} settings={patientActivities} onPlay={recordPlay} />} />
         <Route path="stories" element={<PatientStories library={patientLibrary} />} />
         <Route path="stories/:storyId" element={<PatientStory library={patientLibrary} onPlay={recordStoryPlay} />} />
-        <Route path="today" element={<PatientToday schedule={schedules[demoPatientId] ?? emptySchedule} timeZone={scheduleTimezone(demoPatient)} />} />
-        <Route path="family" element={<PatientFamily family={families[demoPatientId] ?? emptyFamily} />} />
+        <Route path="today" element={<PatientToday schedule={caregiverSchedules[patientId] ?? emptySchedule} timeZone={scheduleTimezone(demoPatient)} />} />
+        <Route path="family" element={<PatientFamily family={caregiverFamilies[patientId] ?? emptyFamily} />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
