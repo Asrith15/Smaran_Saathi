@@ -1,0 +1,243 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { albumCategories, emptyFamily, type AlbumPhoto, type FamilyCollection, type FamilyMember } from './family-data'
+import type { DemoPatient } from './demo'
+import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
+
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
+
+function Photo({ file }: { file: File | null }) {
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    if (!file) return
+    const url = URL.createObjectURL(file)
+    setSrc(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  return <div className="family-photo">
+    {file && src ? <img src={src} alt="Caregiver-provided photo" /> : <span>Photo unavailable</span>}
+  </div>
+}
+
+function MemberInfo({ member, simple = false }: { member: FamilyMember; simple?: boolean }) {
+  const details = <dl className="family-details">
+    <div><dt>Preferred name</dt><dd>{member.preferredName || 'Not provided'}</dd></div>
+    <div><dt>Description</dt><dd>{member.description || 'Not provided'}</dd></div>
+    <div><dt>Details and topics</dt><dd>{member.details || 'Not provided'}</dd></div>
+  </dl>
+  return <div className="family-card-content">
+    <h3>{member.name}</h3>
+    <p>{member.relationship || 'Relationship not provided'}</p>
+    {simple ? <details><summary>More about {member.name}</summary>{details}</details> : details}
+  </div>
+}
+
+type Editor = { kind: 'member'; entry?: FamilyMember } | { kind: 'photo'; entry?: AlbumPhoto }
+
+function FamilyForm({ editor, onSave, onCancel }: {
+  editor: Editor
+  onSave: (entry: FamilyMember | AlbumPhoto) => void
+  onCancel: () => void
+}) {
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const alive = useRef(false)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+  const member = editor.kind === 'member' ? editor.entry : undefined
+  const galleryPhoto = editor.kind === 'photo' ? editor.entry : undefined
+  const currentPhoto = editor.entry?.photo
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+    setError('')
+    const data = new FormData(event.currentTarget)
+    const value = (key: string) => String(data.get(key) ?? '').trim()
+    const name = value('name')
+    const relationship = value('relationship')
+    if (editor.kind === 'member' && (!name || !relationship)) {
+      setError('Enter a name and relationship.')
+      return
+    }
+
+    const picked = data.get('photo')
+    let photo = data.has('removePhoto') ? null : currentPhoto ?? null
+    if (picked instanceof File && picked.name) {
+      if (!imageTypes.includes(picked.type) || picked.size > 5 * 1024 * 1024) {
+        setError('Choose a JPEG, PNG, or WebP image up to 5 MB.')
+        return
+      }
+      setPending(true)
+      try {
+        const bitmap = await createImageBitmap(picked)
+        bitmap.close()
+      } catch {
+        if (!alive.current) return
+        setError('This image could not be opened. Choose another image.')
+        setPending(false)
+        return
+      }
+      if (!alive.current) return
+      photo = picked
+    }
+
+    const id = editor.entry?.id ?? crypto.randomUUID()
+    const details = value('details')
+    if (editor.kind === 'member') {
+      onSave({ id, name, relationship, preferredName: value('preferredName'), description: value('description'), details, photo })
+      return
+    }
+    const album = albumCategories.find(category => category === value('album'))
+    if (album) onSave({ id, album, caption: value('caption'), details, photo })
+  }
+
+  return <Card className="panel">
+    <h2>{editor.entry ? 'Edit' : 'Add'} {editor.kind === 'member' ? 'family member' : 'album photo'}</h2>
+    <form className="demo-form family-form" onSubmit={save}>
+      <fieldset disabled={pending}>
+        {editor.kind === 'member' ? <>
+          <label>Name<input name="name" autoFocus required maxLength={100} defaultValue={member?.name} /></label>
+          <label>Relationship<input name="relationship" required maxLength={100} defaultValue={member?.relationship} /></label>
+          <label>Preferred name<input name="preferredName" maxLength={100} defaultValue={member?.preferredName} /></label>
+          <label>Short description<textarea name="description" maxLength={300} defaultValue={member?.description} /></label>
+        </> : <>
+          <div className="field">
+            <label htmlFor="photo-album">Album</label>
+            <select id="photo-album" name="album" autoFocus defaultValue={galleryPhoto?.album}>
+              {albumCategories.map(category => <option key={category}>{category}</option>)}
+            </select>
+          </div>
+          <label>Caption<input name="caption" maxLength={160} defaultValue={galleryPhoto?.caption} /></label>
+        </>}
+        <label>Details{editor.kind === 'member' ? ' and topics' : ''} (optional)<textarea name="details" maxLength={1000} defaultValue={editor.entry?.details} /></label>
+        <label>Photo (optional)<input type="file" name="photo" accept={imageTypes.join(',')} aria-describedby="family-photo-help" /></label>
+        <p id="family-photo-help">JPEG, PNG, or WebP up to 5 MB. Selected images stay in this browser session.</p>
+        {currentPhoto && <div className="profile-checks"><label><input type="checkbox" name="removePhoto" /> Remove existing image</label></div>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="action-row">
+          <button className="button">{pending ? 'Checking photo…' : 'Save demo changes'}</button>
+          <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
+        </div>
+      </fieldset>
+    </form>
+  </Card>
+}
+
+function FamilyManager({ family, onChange }: { family: FamilyCollection; onChange: (family: FamilyCollection) => void }) {
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const [removal, setRemoval] = useState<Editor | null>(null)
+  const [query, setQuery] = useState('')
+  const [album, setAlbum] = useState('all')
+  const [status, setStatus] = useState('')
+  const search = query.trim().toLowerCase()
+  const members = family.members.filter(member => [member.name, member.relationship, member.preferredName]
+    .some(value => value.toLowerCase().includes(search)))
+  const photos = family.photos.filter(photo => album === 'all' || photo.album === album)
+
+  function save(entry: FamilyMember | AlbumPhoto) {
+    if ('name' in entry) {
+      onChange({ ...family, members: editor?.entry ? family.members.map(member => member.id === entry.id ? entry : member) : [...family.members, entry] })
+    } else {
+      onChange({ ...family, photos: editor?.entry ? family.photos.map(photo => photo.id === entry.id ? entry : photo) : [...family.photos, entry] })
+    }
+    setStatus(editor?.entry ? 'Demo changes saved.' : 'Added to this demo session.')
+    setEditor(null)
+  }
+
+  function remove() {
+    if (!removal?.entry) return
+    const id = removal.entry.id
+    onChange(removal.kind === 'member'
+      ? { ...family, members: family.members.filter(member => member.id !== id) }
+      : { ...family, photos: family.photos.filter(photo => photo.id !== id) })
+    setStatus('Removed from this demo session.')
+    setRemoval(null)
+  }
+
+  return <>
+    <p role="status" className="feedback">{status}</p>
+    {editor && <FamilyForm editor={editor} onSave={save} onCancel={() => setEditor(null)} />}
+    {removal && <Card className="panel">
+      <h2>Remove {removal.kind === 'member' ? removal.entry?.name : 'this album photo'}?</h2>
+      <p>This removes the entry from the current demo session.</p>
+      <div className="action-row">
+        <button className="button" type="button" onClick={remove}>Confirm removal</button>
+        <button className="button button-secondary" type="button" onClick={() => setRemoval(null)}>Cancel removal</button>
+      </div>
+    </Card>}
+    <section className="family-section" aria-labelledby="members-heading">
+      <h2 id="members-heading">Family members</h2>
+      <div className="toolbar">
+        <label>Search family<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or relationship" /></label>
+        <button className="button" type="button" disabled={!!editor || !!removal} onClick={() => setEditor({ kind: 'member' })}>Add family member</button>
+      </div>
+      {members.length ? <ul className="family-grid">{members.map(member => <li className="card family-card" key={member.id}>
+        <Photo file={member.photo} />
+        <MemberInfo member={member} />
+        <div className="action-row family-card-content">
+          <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Edit ${member.name}`} onClick={() => setEditor({ kind: 'member', entry: member })}>Edit</button>
+          <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Remove ${member.name}`} onClick={() => setRemoval({ kind: 'member', entry: member })}>Remove</button>
+        </div>
+      </li>)}</ul> : <Card><p>{search ? 'No family members match your search.' : 'No family members have been added.'}</p></Card>}
+    </section>
+    <section className="family-section" aria-labelledby="albums-heading">
+      <h2 id="albums-heading">Photo albums</h2>
+      <div className="toolbar">
+        <div className="field"><label htmlFor="album-filter">Filter by album</label><select id="album-filter" value={album} onChange={event => setAlbum(event.target.value)}>
+          <option value="all">All albums</option>
+          {albumCategories.map(category => <option key={category}>{category}</option>)}
+        </select></div>
+        <button className="button" type="button" disabled={!!editor || !!removal} onClick={() => setEditor({ kind: 'photo' })}>Add album photo</button>
+      </div>
+      {photos.length ? <ul className="family-grid">{photos.map(photo => <li className="card family-card" key={photo.id}>
+        <Photo file={photo.photo} />
+        <div className="family-card-content">
+          <Badge>{photo.album}</Badge>
+          <h3>{photo.caption || 'Caption not provided'}</h3>
+          <p>{photo.details || 'Details not provided'}</p>
+          <div className="action-row">
+            <button className="button button-secondary" type="button" disabled={!!editor || !!removal} onClick={() => setEditor({ kind: 'photo', entry: photo })}>Edit photo</button>
+            <button className="button button-secondary" type="button" disabled={!!editor || !!removal} onClick={() => setRemoval({ kind: 'photo', entry: photo })}>Remove photo</button>
+          </div>
+        </div>
+      </li>)}</ul> : <Card><p>No photos have been added to {album === 'all' ? 'the albums' : album}.</p></Card>}
+    </section>
+  </>
+}
+
+export function CaregiverFamily({ patients, families, onChange }: {
+  patients: DemoPatient[]
+  families: Record<string, FamilyCollection>
+  onChange: (patientId: string, family: FamilyCollection) => void
+}) {
+  const [params, setParams] = useSearchParams()
+  const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
+  return <>
+    <PageHeader title="Family & Photos" description="Manage family members and photo albums for an assigned patient." />
+    {patient ? <>
+      <div className="toolbar"><div className="field">
+        <label htmlFor="family-patient">Patient</label>
+        <select id="family-patient" value={patient.id} onChange={event => setParams({ patient: event.target.value })}>
+          {patients.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+        </select>
+      </div></div>
+      <FamilyManager key={patient.id} family={families[patient.id] ?? emptyFamily} onChange={family => onChange(patient.id, family)} />
+    </> : <Card><p>There are no assigned patients to show.</p></Card>}
+  </>
+}
+
+export function PatientFamily({ family }: { family: FamilyCollection }) {
+  return <main className="container patient-family">
+    <Brand />
+    <PageHeader title="My family" description="Your family members and their photos." />
+    {family.members.length ? <ul className="family-grid">{family.members.map(member => <li className="card family-card" key={member.id}>
+      <Photo file={member.photo} />
+      <MemberInfo member={member} simple />
+    </li>)}</ul> : <Card><p>There are no family members to show.</p></Card>}
+    <ButtonLink to="/patient" secondary>Back to Patient Demo</ButtonLink>
+  </main>
+}

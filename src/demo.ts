@@ -33,6 +33,7 @@ export const defaultPreferences: PatientPreferences = {
 }
 
 export const demoCaregiverId = 'ananya'
+export const demoPatientId = 'meenakshi'
 
 export const demoCaregivers: Caregiver[] = [
   { id: demoCaregiverId, name: 'Ananya Rao', email: 'ananya@example.com', active: true },
@@ -42,7 +43,7 @@ export const demoCaregivers: Caregiver[] = [
 
 export const demoPatients: DemoPatient[] = [
   {
-    id: 'meenakshi',
+    id: demoPatientId,
     name: 'Meenakshi Subramanian',
     age: 72,
     city: 'Chennai, India',

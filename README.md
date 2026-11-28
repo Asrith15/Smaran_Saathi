@@ -19,9 +19,9 @@ Open the URL printed by Vite. Use `npm run build` for TypeScript checking and a 
 | `/admin/login`, `/admin` | Demo access and admin overview |
 | `/caregiver/login`, `/caregiver` | Demo access and assigned-patient overview |
 | `/admin/caregivers`, `/admin/patients`, `/admin/system-status` | Caregiver accounts, patient assignments, and demo service status |
-| `/caregiver/profile`, `/caregiver/{family,routines,reminders,activities,stories,settings}` | Editable patient profiles, preferences, and future feature sections |
-| `/patient` | Patient demo with larger type and controls |
+| `/caregiver/profile`, `/caregiver/{family,routines,reminders,activities,stories,settings}` | Editable patient profiles, preferences, family members, photo albums, and future feature sections |
+| `/patient`, `/patient/family` | Patient demo and a large-card family view for Meena Paati |
 
-All screens work locally without API keys. Demo access opens the workspace without signing in. Admin management and caregiver profile edits update in-memory sample data shared across workspace pages. The caregiver profile includes a fictional Tamil-speaking sample patient. Voice and accessibility choices are recorded as demo preferences. Reloading restores the original sample data. Real authentication, patient data, voice services, reminders, games, photo uploads, and backend work are future steps.
+All screens work locally without API keys. Demo access opens the workspace without signing in. Admin management and caregiver profile edits update in-memory sample data shared across workspace pages. The caregiver profile includes a fictional Tamil-speaking sample patient. Voice and accessibility choices are recorded as demo preferences. Family details and photos are also held in browser memory for the demo session. Reloading restores the original sample data. Real authentication, patient data, voice services, reminders, games, persistent photo storage, and backend work are future steps.
 
 Shared design tokens and styles live in `src/styles.css`, reusable UI in `src/ui.tsx`, and routes in `src/main.tsx`.

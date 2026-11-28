@@ -143,3 +143,36 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .profile-checks label { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; cursor: pointer; }
 .profile-checks input { appearance: auto; accent-color: var(--color-action); width: 1.2rem; height: 1.2rem; flex: none; }
 .profile-form .form-error { color: #862e2e; }
+
+.family-section, .family-form fieldset { display: grid; gap: 1rem; min-width: 0; }
+.family-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem; align-items: start;
+}
+.family-grid .family-card { padding: 0; overflow: hidden; max-width: 32rem; }
+.family-photo {
+  display: grid; place-items: center; aspect-ratio: 4 / 3; background: var(--color-sage);
+  color: var(--color-ink); text-align: center; font-weight: 800; overflow: hidden;
+}
+.family-photo img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.family-card-content { padding: 1rem; overflow-wrap: anywhere; }
+.family-card-content > * + * { margin-top: .55rem; }
+.family-card-content.action-row, .family-card-content > .action-row { margin-top: 0; }
+.family-card-content > .action-row { padding-top: .85rem; }
+.family-details { display: grid; gap: .55rem; }
+.family-details dt { font-weight: 800; }
+.family-details dd, .family-card-content > p { white-space: pre-wrap; }
+.family-form textarea, .family-form select {
+  width: 100%; min-height: 48px; padding: .55rem .7rem; border: 1px solid #758880; border-radius: .65rem;
+  background: #fffefa; color: var(--color-ink); font: inherit;
+}
+.family-form textarea:focus-visible, .patient-family summary:focus-visible { outline: 3px solid var(--color-action); outline-offset: 3px; }
+.family-form input[type="file"] { padding-inline: .55rem; }
+.family-form input[type="file"]::file-selector-button { cursor: pointer; font-weight: 850; margin-inline-end: .5rem; }
+.family-section button:disabled { opacity: .55; cursor: default; }
+.patient-family { max-width: 60rem; padding-block: 1.5rem 2.5rem; display: grid; gap: 1.5rem; }
+.patient-family .family-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.patient-family .family-card { font-size: 1.2rem; }
+.patient-family h3 { font-size: 1.65rem; }
+.patient-family summary { cursor: pointer; min-height: 48px; padding-block: .55rem; font-weight: 800; }
+.patient-family .button { min-height: 60px; font-size: 1.15rem; }

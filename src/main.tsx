@@ -4,7 +4,9 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
 import { AdminOverview, CaregiverManagement, PatientManagement, SystemStatus, adminSections } from './admin'
 import { CaregiverOverview, CaregiverSection, caregiverSections } from './caregiver'
-import { demoCaregiverId, demoCaregivers, demoPatients } from './demo'
+import { demoCaregiverId, demoCaregivers, demoPatientId, demoPatients } from './demo'
+import { CaregiverFamily, PatientFamily } from './family'
+import { demoFamilies, emptyFamily } from './family-data'
 import { PatientProfile } from './patient-profile'
 import { Workspace } from './workspace'
 import '@fontsource-variable/nunito'
@@ -83,6 +85,7 @@ function Patient() {
       <span className="patient-mark" aria-hidden="true">☀</span>
       <h1>Hello, friend.</h1>
       <p>This is the SmaranSaathi demo.<br />Voice conversation is coming later.</p>
+      <ButtonLink to="/patient/family">See my family</ButtonLink>
       <ButtonLink to="/" secondary>Back to home</ButtonLink>
     </Card>
   </main>
@@ -95,12 +98,14 @@ const titles: Record<string, string> = {
   '/caregiver/login': 'Caregiver login',
   '/caregiver': 'Caregiver workspace',
   '/patient': 'Patient demo',
+  '/patient/family': 'My family',
   ...Object.fromEntries(adminSections.map(section => [`/admin/${section.path}`, section.title])),
   ...Object.fromEntries(caregiverSections.map(section => [`/caregiver/${section.path}`, section.title])),
 }
 
 function App() {
   const [caregivers, setCaregivers] = useState(demoCaregivers)
+  const [families, setFamilies] = useState(demoFamilies)
   const [patients, setPatients] = useState(demoPatients)
   const demoCaregiver = caregivers.find(person => person.id === demoCaregiverId)
   const assignedPatients = patients.filter(patient => patient.caregiverId === demoCaregiverId)
@@ -130,10 +135,13 @@ function App() {
         <Route path="profile" element={<PatientProfile patients={assignedPatients}
           onSave={updated => setPatients(current => current.map(patient =>
             patient.id === updated.id ? { ...updated, caregiverId: patient.caregiverId } : patient))} />} />
-        {caregiverSections.filter(section => section.path !== 'profile').map(section => <Route key={section.path} path={section.path}
+        <Route path="family" element={<CaregiverFamily patients={assignedPatients} families={families}
+          onChange={(id, family) => setFamilies(current => ({ ...current, [id]: family }))} />} />
+        {caregiverSections.filter(section => !['profile', 'family'].includes(section.path)).map(section => <Route key={section.path} path={section.path}
           element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
       <Route path="/patient" element={<Patient />} />
+      <Route path="/patient/family" element={<PatientFamily family={families[demoPatientId] ?? emptyFamily} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   </div>
