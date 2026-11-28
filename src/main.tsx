@@ -1,7 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
+import { AdminOverview, CaregiverManagement, PatientManagement, SystemStatus, adminSections } from './admin'
+import { CaregiverOverview, CaregiverSection, caregiverSections } from './caregiver'
+import { demoCaregiverId, demoCaregivers, demoPatients } from './demo'
+import { Workspace } from './workspace'
 import '@fontsource-variable/nunito'
 import './styles.css'
 
@@ -65,30 +69,10 @@ function PreviewLogin({ role }: { role: StaffRole }) {
     <Brand />
     <Card className="login-card">
       <Badge tone={tone}>Demo access</Badge>
-      <PageHeader title={`${name} login`} description={`Open the ${name.toLowerCase()} workspace preview. Demo access requires no credentials.`} />
+      <PageHeader title={`${name} login`} description={`Explore the ${name.toLowerCase()} workspace with sample data. Demo access requires no credentials.`} />
       <ButtonLink to={`/${role}`}>Open {name} workspace</ButtonLink>
     </Card>
   </main>
-}
-
-function StaffWorkspace({ role }: { role: StaffRole }) {
-  const { name, tone, description } = roles[role]
-  return <div className={`workspace workspace-${role}`}>
-    <aside className="sidebar">
-      <Brand />
-      <nav aria-label={`${name} navigation`}>
-        <NavLink to={`/${role}`} end>Overview</NavLink>
-        <Link to="/">Back to home</Link>
-      </nav>
-    </aside>
-    <main className="workspace-main">
-      <Badge tone={tone}>Workspace preview</Badge>
-      <PageHeader title={`${name} workspace`} description={description} />
-      <Card><h2>Overview</h2><p>{role === 'admin'
-        ? 'Caretaker accounts, assignments, and settings will appear here in a later step.'
-        : 'Patient profiles, family details, and daily routines will appear here in a later step.'}</p></Card>
-    </main>
-  </div>
 }
 
 function Patient() {
@@ -110,9 +94,15 @@ const titles: Record<string, string> = {
   '/caregiver/login': 'Caregiver login',
   '/caregiver': 'Caregiver workspace',
   '/patient': 'Patient demo',
+  ...Object.fromEntries(adminSections.map(section => [`/admin/${section.path}`, section.title])),
+  ...Object.fromEntries(caregiverSections.map(section => [`/caregiver/${section.path}`, section.title])),
 }
 
 function App() {
+  const [caregivers, setCaregivers] = useState(demoCaregivers)
+  const [patients, setPatients] = useState(demoPatients)
+  const demoCaregiver = caregivers.find(person => person.id === demoCaregiverId)
+  const assignedPatients = patients.filter(patient => patient.caregiverId === demoCaregiverId)
   const { pathname } = useLocation()
   const route = pathname.replace(/\/+$/, '') || '/'
   const page = useRef<HTMLDivElement>(null)
@@ -127,9 +117,18 @@ function App() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/admin/login" element={<PreviewLogin role="admin" />} />
-      <Route path="/admin" element={<StaffWorkspace key="admin" role="admin" />} />
+      <Route path="/admin" element={<Workspace role="admin" sections={adminSections} />}>
+        <Route index element={<AdminOverview caregivers={caregivers} patients={patients} />} />
+        <Route path="caregivers" element={<CaregiverManagement caregivers={caregivers} patients={patients} onChange={setCaregivers} />} />
+        <Route path="patients" element={<PatientManagement caregivers={caregivers} patients={patients} onChange={setPatients} />} />
+        <Route path="system-status" element={<SystemStatus />} />
+      </Route>
       <Route path="/caregiver/login" element={<PreviewLogin role="caregiver" />} />
-      <Route path="/caregiver" element={<StaffWorkspace key="caregiver" role="caregiver" />} />
+      <Route path="/caregiver" element={<Workspace role="caregiver" sections={caregiverSections} />}>
+        <Route index element={<CaregiverOverview caregiver={demoCaregiver} patients={assignedPatients} />} />
+        {caregiverSections.map(section => <Route key={section.path} path={section.path}
+          element={<CaregiverSection key={section.path} section={section} patients={assignedPatients} />} />)}
+      </Route>
       <Route path="/patient" element={<Patient />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

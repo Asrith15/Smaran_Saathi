@@ -16,10 +16,12 @@ Open the URL printed by Vite. Use `npm run build` for TypeScript checking and a 
 | Route | Experience |
 | --- | --- |
 | `/` | Landing page and experience selection |
-| `/admin/login`, `/admin` | Demo access and admin workspace preview |
-| `/caregiver/login`, `/caregiver` | Demo access and caregiver workspace preview |
+| `/admin/login`, `/admin` | Demo access and admin overview |
+| `/caregiver/login`, `/caregiver` | Demo access and assigned-patient overview |
+| `/admin/caregivers`, `/admin/patients`, `/admin/system-status` | Caregiver accounts, patient assignments, and demo service status |
+| `/caregiver/profile`, `/caregiver/{family,routines,reminders,activities,stories,settings}` | Patient details and future feature sections |
 | `/patient` | Patient demo with larger type and controls |
 
-All screens work locally without API keys. Demo access only navigates between pages. Real authentication, patient data, voice services, reminders, games, photo uploads, and backend work are future steps.
+All screens work locally without API keys. Demo access opens the workspace without signing in. Admin management updates in-memory sample data shared across workspace pages. Reloading restores the original sample data. Real authentication, patient data, voice services, reminders, games, photo uploads, and backend work are future steps.
 
 Shared design tokens and styles live in `src/styles.css`, reusable UI in `src/ui.tsx`, and routes in `src/main.tsx`.
