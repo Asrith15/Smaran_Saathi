@@ -217,3 +217,28 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .picture-card > span:first-child { font-size: clamp(1.5rem, 8vw, 2.7rem); }
 .picture-card.picture-visible { background: var(--color-sand); }
 .picture-card[aria-disabled="true"] { cursor: default; }
+
+.demo-form.story-form { max-width: none; }
+.story-form .profile-fields { margin-top: 0; }
+.story-form .profile-checks label { display: inline-flex; }
+.story-record { align-items: start; }
+.story-record .badge { margin-block: .5rem; }
+.story-record summary, .story-reading summary {
+  cursor: pointer; min-height: 44px; padding-block: .55rem; font-weight: 850;
+}
+.story-record summary:focus-visible, .story-reading summary:focus-visible,
+.story-card-link:focus-visible { outline: 3px solid var(--color-action); outline-offset: -4px; }
+.story-illustration {
+  display: grid; place-content: center; justify-items: center; min-height: 8rem; padding: 1rem;
+  text-align: center; background: var(--color-sage); font-weight: 850;
+}
+.story-illustration span { font-size: 2rem; line-height: 1; }
+.story-card-link { display: block; }
+.story-card-link:hover h2 { text-decoration: underline; text-underline-offset: .18em; }
+.patient-stories h1 { overflow-wrap: anywhere; }
+.patient-stories .family-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.story-card-link h2 { font-size: 1.35rem; }
+.story-player .story-illustration { border-radius: .9rem; margin-bottom: 1rem; }
+.story-player p { margin-top: .6rem; }
+.story-reading .story-text { max-width: 64ch; font-size: 1.2rem; line-height: 1.7; }
+.story-text p { margin-top: .85rem; overflow-wrap: anywhere; white-space: pre-line; }

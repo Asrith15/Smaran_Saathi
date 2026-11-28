@@ -1,0 +1,284 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { languages, type DemoPatient } from './demo'
+import { defaultLibrary, libraryStories, storyCategories, type Story, type StoryLibrary } from './story-data'
+import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
+import { RecordList } from './workspace'
+
+function toggleValue<T>(values: T[], value: T) {
+  return values.includes(value) ? values.filter(entry => entry !== value) : [...values, value]
+}
+
+function StoryMetadata({ story }: { story: Story }) {
+  return <>
+    <p>{story.language} · {story.category} · About {story.minutes} min</p>
+    {story.sample && <Badge>Fictional sample</Badge>}
+    {!story.sample && story.category === 'Family-themed Fiction' && <Badge>Fiction</Badge>}
+  </>
+}
+
+function StoryIllustration({ story }: { story: Story }) {
+  return <div className="story-illustration"><span aria-hidden="true">❧</span>
+    {story.illustration ? 'Illustration placeholder' : 'No illustration'}
+  </div>
+}
+
+function StoryForm({ story, onSave, onCancel }: {
+  story?: Story
+  onSave: (story: Story) => void
+  onCancel: () => void
+}) {
+  const [error, setError] = useState('')
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const read = (name: string) => String(data.get(name) ?? '').trim()
+    const title = read('title')
+    const content = read('content')
+    const language = languages.find(value => value === read('language'))
+    const category = storyCategories.find(value => value === read('category'))
+    const minutes = Number(read('minutes'))
+    if (!title || !content || !language || !category || !Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+      setError('Enter a title, story text, language, category, and duration from 1 to 60 minutes.')
+      return
+    }
+    onSave({ id: story?.id ?? crypto.randomUUID(), title, content, language, category, minutes, illustration: data.has('illustration') })
+  }
+
+  return <Card className="panel">
+    <h2>{story ? 'Edit custom story' : 'Add custom story'}</h2>
+    <form className="demo-form story-form" onSubmit={save}>
+      <div className="profile-fields">
+        <label>Title<input name="title" autoFocus required maxLength={120} defaultValue={story?.title} /></label>
+        <label>Estimated duration (minutes)<input name="minutes" type="number" min={1} max={60} step={1} required defaultValue={story?.minutes ?? 3} /></label>
+        <div className="profile-field"><label htmlFor="story-language">Language</label>
+          <select id="story-language" name="language" defaultValue={story?.language ?? 'English'}>{languages.map(language => <option key={language}>{language}</option>)}</select>
+        </div>
+        <div className="profile-field"><label htmlFor="story-category">Category</label>
+          <select id="story-category" name="category" defaultValue={story?.category}>{storyCategories.map(category => <option key={category}>{category}</option>)}</select>
+        </div>
+        <label className="profile-wide">Story text<textarea name="content" rows={6} required maxLength={12000} defaultValue={story?.content} /></label>
+        <div className="profile-checks profile-wide">
+          <label><input type="checkbox" name="illustration" defaultChecked={story?.illustration ?? true} /> Show an illustration placeholder</label>
+        </div>
+      </div>
+      <p>Use fictional content for family-themed stories.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="action-row">
+        <button className="button">Save demo story</button>
+        <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  </Card>
+}
+
+function LibraryManager({ library, onChange }: { library: StoryLibrary; onChange: (library: StoryLibrary) => void }) {
+  const [query, setQuery] = useState('')
+  const [language, setLanguage] = useState('')
+  const [category, setCategory] = useState('')
+  const [editor, setEditor] = useState<{ story?: Story } | null>(null)
+  const [removal, setRemoval] = useState<Story | null>(null)
+  const [status, setStatus] = useState('')
+  const locked = !!editor || !!removal
+  const stories = libraryStories(library)
+  const visible = stories.filter(story => (!language || story.language === language)
+    && (!category || story.category === category)
+    && story.title.toLowerCase().includes(query.trim().toLowerCase()))
+
+  function save(story: Story) {
+    const custom = editor?.story ? library.custom.map(entry => entry.id === story.id ? story : entry) : [...library.custom, story]
+    onChange({ ...library, custom })
+    setEditor(null)
+    setStatus('Story saved for this demo session.')
+  }
+
+  return <>
+    <p>Sample stories are available in Tamil and English. The samples are for demonstration and have no professional translation review.</p>
+    <div className="toolbar">
+      <label>Search stories<input type="search" placeholder="Story title" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <div className="field"><label htmlFor="language-filter">Filter by language</label>
+        <select id="language-filter" value={language} onChange={event => setLanguage(event.target.value)}>
+          <option value="">All languages</option>{languages.map(value => <option key={value}>{value}</option>)}
+        </select>
+      </div>
+      <div className="field"><label htmlFor="category-filter">Filter by category</label>
+        <select id="category-filter" value={category} onChange={event => setCategory(event.target.value)}>
+          <option value="">All categories</option>{storyCategories.map(value => <option key={value}>{value}</option>)}
+        </select>
+      </div>
+      <button className="button schedule-action" type="button" disabled={locked} onClick={() => setEditor({})}>Add custom story</button>
+    </div>
+    <p role="status" className="feedback">{status}</p>
+    {editor && <StoryForm story={editor.story} onSave={save} onCancel={() => setEditor(null)} />}
+    {removal && <Card className="panel">
+      <h2>Remove {removal.title}?</h2>
+      <div className="action-row">
+        <button className="button" type="button" onClick={() => {
+          onChange({ ...library, custom: library.custom.filter(story => story.id !== removal.id),
+            disabled: library.disabled.filter(id => id !== removal.id), favorites: library.favorites.filter(id => id !== removal.id) })
+          setRemoval(null)
+          setStatus('Story removed from this demo session.')
+        }}>Confirm removal</button>
+        <button className="button button-secondary" type="button" onClick={() => setRemoval(null)}>Cancel removal</button>
+      </div>
+    </Card>}
+    <Card className="panel">
+      <h2>Story library</h2>
+      <RecordList empty={language && !stories.some(story => story.language === language)
+        ? `No ${language} stories are available in this demo library.` : 'No stories match your search.'}>
+        {visible.map(story => <li className="record story-record" key={story.id}>
+          <div><h3 lang={languageTags[story.language]}>{story.title}</h3><StoryMetadata story={story} />
+            <details><summary>Read story text</summary><StoryText story={story} /></details>
+          </div>
+          <div className="profile-checks">
+            <label><input type="checkbox" checked={!library.disabled.includes(story.id)} disabled={locked} aria-label={`Enable ${story.title}`}
+              onChange={() => onChange({ ...library, disabled: toggleValue(library.disabled, story.id) })} /> Enabled</label>
+            <label><input type="checkbox" checked={library.favorites.includes(story.id)} disabled={locked} aria-label={`Favorite ${story.title}`}
+              onChange={() => onChange({ ...library, favorites: toggleValue(library.favorites, story.id) })} /> Favorite</label>
+          </div>
+          {!story.sample && <div className="action-row">
+            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Edit ${story.title}`} onClick={() => setEditor({ story })}>Edit</button>
+            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Remove ${story.title}`} onClick={() => setRemoval(story)}>Remove</button>
+          </div>}
+        </li>)}
+      </RecordList>
+    </Card>
+    <Card className="panel">
+      <h2>Story preferences</h2>
+      <p>Favorites and preferred languages and categories appear first in Patient Demo.</p>
+      <fieldset disabled={locked}><legend>Preferred languages</legend><div className="profile-checks">
+        {languages.map(value => <label key={value}>
+          <input type="checkbox" checked={library.languages.includes(value)}
+            onChange={() => onChange({ ...library, languages: toggleValue(library.languages, value) })} /> {value}
+        </label>)}
+      </div></fieldset>
+      <fieldset disabled={locked}><legend>Preferred categories</legend><div className="profile-checks">
+        {storyCategories.map(value => <label key={value}>
+          <input type="checkbox" checked={library.categories.includes(value)}
+            onChange={() => onChange({ ...library, categories: toggleValue(library.categories, value) })} /> {value}
+        </label>)}
+      </div></fieldset>
+    </Card>
+    <Card className="panel">
+      <h2>Story history</h2>
+      <p>Stories played in this demo session.</p>
+      <RecordList empty="No stories played yet.">
+        {library.history.map(play => <li className="record" key={play.id}>{play.title}</li>)}
+      </RecordList>
+    </Card>
+  </>
+}
+
+export function CaregiverStories({ patients, libraries, onChange }: {
+  patients: DemoPatient[]
+  libraries: Record<string, StoryLibrary>
+  onChange: (id: string, library: StoryLibrary) => void
+}) {
+  const [params, setParams] = useSearchParams()
+  const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
+  return <>
+    <PageHeader title="Stories" description="Manage stories and listening preferences for an assigned patient." />
+    {patient ? <>
+      <div className="toolbar"><div className="field">
+        <label htmlFor="story-patient">Patient</label>
+        <select id="story-patient" value={patient.id} onChange={event => setParams({ patient: event.target.value })}>
+          {patients.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+        </select>
+      </div></div>
+      <LibraryManager key={patient.id} library={libraries[patient.id] ?? defaultLibrary} onChange={library => onChange(patient.id, library)} />
+    </> : <Card><p>There are no assigned patients to show.</p></Card>}
+  </>
+}
+
+const languageTags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Kannada: 'kn', Telugu: 'te', Malayalam: 'ml' }
+
+function StoryText({ story }: { story: Story }) {
+  return <div lang={languageTags[story.language]} className="story-text">
+    {story.content.split(/\n\s*\n/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+  </div>
+}
+
+export function PatientStories({ library }: { library: StoryLibrary }) {
+  function priority(story: Story) {
+    return Number(library.favorites.includes(story.id)) * 4
+      + Number(library.languages.includes(story.language)) * 2
+      + Number(library.categories.includes(story.category))
+  }
+  const stories = libraryStories(library).filter(story => !library.disabled.includes(story.id))
+    .sort((a, b) => priority(b) - priority(a))
+  return <main className="container patient-family patient-stories">
+    <Brand />
+    <PageHeader title="Stories" description="Choose a story you’d like to read or try in the demo player." />
+    {stories.length ? <ul className="family-grid">{stories.map(story => <li className="card family-card" key={story.id}>
+      <Link className="story-card-link" to={story.id}>
+        <StoryIllustration story={story} />
+        <div className="family-card-content">
+          <h2 lang={languageTags[story.language]}>{story.title}</h2>
+          <StoryMetadata story={story} />
+          {library.favorites.includes(story.id) && <Badge tone="sand">Favorite</Badge>}
+        </div>
+      </Link>
+    </li>)}</ul> : <Card><p>There are no stories to choose from right now.</p></Card>}
+    <ButtonLink to="/patient" secondary>Back to Patient Demo</ButtonLink>
+  </main>
+}
+
+function StoryPlayer({ story, onPlay }: { story: Story; onPlay: (story: Story) => void }) {
+  const [state, setState] = useState<'ready' | 'playing' | 'paused' | 'stopped'>('ready')
+  const [replay, setReplay] = useState(0)
+  const playButton = useRef<HTMLButtonElement>(null)
+  const pauseButton = useRef<HTMLButtonElement>(null)
+  const moveFocus = useRef(false)
+
+  useEffect(() => {
+    if (moveFocus.current) {
+      const target = state === 'playing' ? pauseButton : playButton
+      target.current?.focus()
+      moveFocus.current = false
+    }
+  }, [state])
+
+  function changeState(next: typeof state) {
+    moveFocus.current = true
+    setState(next)
+  }
+
+  return <main className="container patient-family patient-stories">
+    <Brand />
+    <div className="page-heading"><h1 lang={languageTags[story.language]}>{story.title}</h1><StoryMetadata story={story} /></div>
+    <Card className="panel story-player">
+      <StoryIllustration story={story} />
+      <h2>Story player</h2>
+      <p>Playback is simulated. Audio will be available in a later step.</p>
+      <div className="action-row">
+        <button ref={playButton} type="button" className="button schedule-action" disabled={state === 'playing'} onClick={() => {
+          if (state !== 'paused') onPlay(story)
+          setReplay(0)
+          changeState('playing')
+        }}>{state === 'paused' ? 'Resume' : 'Play'}</button>
+        <button ref={pauseButton} type="button" className="button button-secondary schedule-action" disabled={state !== 'playing'} onClick={() => changeState('paused')}>Pause</button>
+        <button type="button" className="button button-secondary schedule-action" disabled={state === 'ready'} onClick={() => {
+          if (state === 'stopped') onPlay(story)
+          setReplay(value => value + 1)
+          setState('playing')
+        }}>Repeat</button>
+        <button type="button" className="button button-secondary schedule-action" disabled={state === 'ready' || state === 'stopped'} onClick={() => {
+          setReplay(0)
+          changeState('stopped')
+        }}>Stop</button>
+      </div>
+      <p role="status"><span key={replay}>{state === 'playing' ? (replay ? 'Restarted from the beginning (demo).' : 'Playing (demo).')
+        : state === 'paused' ? 'Paused.' : state === 'stopped' ? 'Stopped.' : 'Ready to play.'}</span></p>
+    </Card>
+    <Card className="panel story-reading"><details open><summary>Read story text</summary><StoryText story={story} /></details></Card>
+    <ButtonLink to="/patient/stories" secondary>Choose another story</ButtonLink>
+    <ButtonLink to="/patient" secondary>Back to Patient Demo</ButtonLink>
+  </main>
+}
+
+export function PatientStory({ library, onPlay }: { library: StoryLibrary; onPlay: (story: Story) => void }) {
+  const { storyId } = useParams()
+  const story = libraryStories(library).find(entry => entry.id === storyId)
+  if (!story || library.disabled.includes(story.id)) return <Navigate to="/patient/stories" replace />
+  return <StoryPlayer key={story.id} story={story} onPlay={onPlay} />
+}
