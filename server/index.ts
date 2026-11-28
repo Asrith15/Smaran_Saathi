@@ -1,0 +1,37 @@
+import express from 'express'
+import { checkDatabase, database } from './database.ts'
+
+const host = process.env.SERVER_HOST ?? '127.0.0.1'
+const port = Number(process.env.SERVER_PORT ?? '3001')
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('SERVER_PORT must be an integer from 1 to 65535.')
+}
+
+const app = express()
+app.disable('x-powered-by')
+
+app.get('/api/health', async (_request, response) => {
+  response.set('Cache-Control', 'no-store')
+  try {
+    await checkDatabase()
+    response.status(200).json({ status: 'ok', database: 'connected' })
+  } catch {
+    response.status(503).json({ status: 'degraded', database: 'unavailable' })
+  }
+})
+
+const server = app.listen(port, host, () => {
+  console.log(`SmaranSaathi API listening on ${host}:${port}`)
+})
+
+function shutdown() {
+  server.close(() => {
+    void database.end().catch(() => {
+      console.error('Could not close the database pool cleanly.')
+      process.exitCode = 1
+    })
+  })
+}
+
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)
