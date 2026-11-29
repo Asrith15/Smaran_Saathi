@@ -7,14 +7,14 @@ import test from 'node:test'
 import type { GoogleGenAI } from '@google/genai'
 import { ApiError } from '../api-validation.ts'
 import { runAgentTurn } from '../agent-api.ts'
-import { agentConfig, geminiProvider, type AgentCall, type AgentProvider } from '../agent-provider.ts'
+import { agentConfig, geminiProvider, sarvamProvider, type AgentCall, type AgentProvider } from '../agent-provider.ts'
 import type { AgentContext, AgentContextState } from '../agent-tools.ts'
 
 const signal = new AbortController().signal
 const context: AgentContext = { role: 'caregiver', patientId: 'patient-id', userId: 'staff-id', language: 'English', now: new Date() }
 
 test('configured Gemini uses native function calls and preserves the model response for tool results', async () => {
-  const config = agentConfig({ AGENT_SYNTHETIC_DEMO: 'true', AGENT_MODEL: 'gemini-test-flash', GEMINI_API_KEY: 'server-fixture-key' })
+  const config = agentConfig({ AGENT_SYNTHETIC_DEMO: 'true', AGENT_PROVIDER: 'gemini', AGENT_MODEL: 'gemini-test-flash', GEMINI_API_KEY: 'server-fixture-key' })
   const requests: Record<string, any>[] = []
   const part = { functionCall: { name: 'read_schedule', args: { day: 'today' }, id: 'call-id' }, thoughtSignature: 'signature' }
   const provider = geminiProvider(config, key => {
@@ -38,7 +38,7 @@ test('configured Gemini uses native function calls and preserves the model respo
 test('missing key, invalid configuration, provider errors and quota responses avoid secrets', async () => {
   const options = { prompt: '', utterance: '', tools: [], signal }
   const missing = agentConfig({ AGENT_SYNTHETIC_DEMO: 'true' })
-  assert.match(missing.issue, /GEMINI_API_KEY/)
+  assert.match(missing.issue, /SARVAM_API_KEY/)
   assert.match(agentConfig({ AGENT_SYNTHETIC_DEMO: 'true', AGENT_PROVIDER: 'invalid' }).issue, /AGENT_PROVIDER/)
   await assert.rejects(geminiProvider(missing).begin(options), { status: 503 })
   for (const status of [429, 503]) {
@@ -48,6 +48,58 @@ test('missing key, invalid configuration, provider errors and quota responses av
     await assert.rejects(provider.begin(options), error => error instanceof ApiError &&
       error.status === (status === 429 ? 429 : 502) && !error.message.includes('fixture-secret'))
   }
+})
+
+test('Sarvam conversational provider uses native tool calls and bounded conversation history', async () => {
+  const config = agentConfig({
+    AGENT_SYNTHETIC_DEMO: 'true', AGENT_PROVIDER: 'sarvam',
+    AGENT_MODEL: 'sarvam-105b-conversations', SARVAM_API_KEY: 'server-fixture-key',
+  })
+  const requests: { body: Record<string, any>; headers: Headers }[] = []
+  const provider = sarvamProvider(config, async (input, init) => {
+    assert.equal(input, 'https://api.sarvam.ai/v1/chat/completions')
+    requests.push({ body: JSON.parse(String(init?.body)), headers: new Headers(init?.headers) })
+    return Response.json({ choices: [{ message: requests.length === 1 ? {
+      content: null,
+      tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'read_schedule', arguments: '{"day":"today"}' } }],
+    } : { content: 'Your next activity is at nine.' } }] })
+  })
+  const step = await provider.begin({
+    prompt: 'Use natural Tamil, ask before writing.',
+    utterance: 'enna next?',
+    history: [{ role: 'user', content: 'Show my schedule.' }, { role: 'assistant', content: 'I can help with that.' }],
+    tools: [{ name: 'read_schedule', description: 'Read schedule', parametersJsonSchema: { type: 'object' } }],
+    signal,
+  })
+  assert.deepEqual(step.calls, [{ name: 'read_schedule', args: { day: 'today' } }])
+  assert.equal(requests[0].headers.get('api-subscription-key'), 'server-fixture-key')
+  assert(!JSON.stringify(requests[0].body).includes('server-fixture-key'))
+  assert.deepEqual(requests[0].body.messages.slice(1, 3), [
+    { role: 'user', content: 'Show my schedule.' }, { role: 'assistant', content: 'I can help with that.' },
+  ])
+  assert.equal(requests[0].body.tools[0].function.name, 'read_schedule')
+  assert.equal(requests[0].body.tool_choice, 'auto')
+  assert.equal((await step.followUp([{ status: 'success' }])).reply, 'Your next activity is at nine.')
+  assert.equal(requests[1].body.tool_choice, 'none')
+  assert.deepEqual(requests[1].body.messages.slice(-2), [
+    { role: 'assistant', content: null, tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'read_schedule', arguments: '{"day":"today"}' } }] },
+    { role: 'tool', content: '{"status":"success"}', tool_call_id: 'call-1' },
+  ])
+})
+
+test('Sarvam provider maps quota and malformed tool responses to safe errors', async () => {
+  const config = agentConfig({
+    AGENT_SYNTHETIC_DEMO: 'true', AGENT_PROVIDER: 'sarvam', SARVAM_API_KEY: 'server-fixture-key',
+  })
+  const input = { prompt: 'test', utterance: 'hello', tools: [], signal }
+  const busy = sarvamProvider(config, async () => new Response('private provider error', { status: 429 }))
+  await assert.rejects(busy.begin(input), error => error instanceof ApiError &&
+    error.status === 429 && !error.message.includes('private provider error'))
+  const malformed = sarvamProvider(config, async () => Response.json({
+    choices: [{ message: { tool_calls: [{ id: 'call', type: 'function', function: { name: 'read_schedule', arguments: '{' } }] } }],
+  }))
+  await assert.rejects(malformed.begin({ ...input, tools: [{ name: 'read_schedule', description: 'Read schedule', parametersJsonSchema: { type: 'object' } }] }),
+    error => error instanceof ApiError && error.status === 502 && /invalid action/i.test(error.message))
 })
 
 function planner(calls: AgentCall[] = [], reply = '', results?: unknown[]): AgentProvider {
@@ -68,11 +120,27 @@ test('handles clarification, partial results and tool bounds without trusting mo
     if (call.name === 'read_schedule') throw new ApiError(400, 'Invalid schedule date.')
     return { tool: call.name, status: 'success', message: 'Saved', rows: ['Fictional title'], changed: true }
   })
+
   assert.deepEqual(executed, ['schedule_change', 'read_schedule'])
   assert.equal(result.result.interactionState, 'error')
   assert.match(result.result.replyText, /1 of 3/)
   assert.deepEqual(results, [{ status: 'success' }, { status: 'failed' }, { status: 'failed' }])
   await assert.rejects(runAgentTurn(planner(Array(7).fill(calls[0])), context, {}, '', signal), { status: 400 })
+})
+
+test('uses natural model replies and carries recent turns for contextual follow-ups', async () => {
+  const state: AgentContextState = {}
+  const history: unknown[] = []
+  const conversational: AgentProvider = { async begin(input) {
+    history.push(input.history)
+    return { calls: [], reply: input.history?.length ? 'Yes, we were talking about your daughter.' : 'I’m sorry you feel lonely. Would you like to see a family photograph?',
+      async followUp() { return { calls: [], reply: '', followUp: this.followUp } } }
+  } }
+  const first = await runAgentTurn(conversational, { ...context, role: 'patient' }, state, 'I miss my daughter.', signal)
+  assert.match(first.result.replyText, /lonely/)
+  const second = await runAgentTurn(conversational, { ...context, role: 'patient' }, state, 'What is her name?', signal)
+  assert.match(second.result.replyText, /don’t have that information/)
+  assert.equal((history[1] as unknown[]).length, 2)
 })
 
 test('patient tool restrictions, stop and refusal are independent of the provider', async () => {
@@ -89,6 +157,9 @@ test('patient tool restrictions, stop and refusal are independent of the provide
   }
   const fallback = await runAgentTurn(planner([], 'An invented personal memory'), patient, {}, 'Who is my son?', signal)
   assert.doesNotMatch(fallback.result.replyText, /invented/)
+  const location = await runAgentTurn(planner([], 'She is at home.'), patient, {}, 'Where is my daughter?', signal)
+  assert.match(location.result.replyText, /don’t have that information/)
+  assert.doesNotMatch(location.result.replyText, /at home/)
 })
 
 test('client navigation rejects arbitrary destinations and checks role and resource format', () => {

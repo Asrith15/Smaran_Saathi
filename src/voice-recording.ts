@@ -65,7 +65,9 @@ export async function startRecording(signal: AbortSignal, onLimit: () => void, o
   signal.addEventListener('abort', close, { once: true })
   try {
     const resume = context.resume()
-    const capture = navigator.mediaDevices.getUserMedia({ audio: { channelCount: { ideal: 1 }, echoCancellation: true } })
+    const capture = navigator.mediaDevices.getUserMedia({ audio: {
+      channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+    } })
       .then(result => {
         if (closed) result.getTracks().forEach(track => track.stop())
         else stream = result
@@ -83,7 +85,7 @@ export async function startRecording(signal: AbortSignal, onLimit: () => void, o
         let energy = 0
         for (const value of frame) energy += value * value
         if (frame.length && Math.sqrt(energy / frame.length) > 0.012) lastSound = count
-        if (lastSound ? count - lastSound >= sampleRate * 1.35 : count >= sampleRate * 6) {
+        if (lastSound ? count - lastSound >= sampleRate * 2.2 : count >= sampleRate * 6) {
           onLimit()
           return
         }

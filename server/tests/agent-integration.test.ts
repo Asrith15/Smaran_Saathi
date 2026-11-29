@@ -16,6 +16,7 @@ const isolated = process.env.AGENT_TEST_DATABASE === 'true'
 
 test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { skip: !isolated }, async t => {
   process.env.AGENT_SYNTHETIC_DEMO = 'true'
+  process.env.AGENT_PROVIDER = 'gemini'
   process.env.GEMINI_API_KEY = 'integration-fixture'
   const app = createApiApp()
   process.env.SARVAM_API_KEY = 'fixture-speech-key'
@@ -29,6 +30,7 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   const users: string[] = []
   let calls: AgentCall[] = []
   let providerCalls = 0
+  const modelRequests: Record<string, any>[] = []
   const original = globalThis.fetch
   t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
     const url = new URL(input)
@@ -36,8 +38,9 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
     assert.equal(url.origin, 'https://generativelanguage.googleapis.com')
     providerCalls++
     const body = JSON.parse(String(init?.body))
+    modelRequests.push(body)
     assert(!JSON.stringify(body).includes(patientId))
-    const first = body.contents.length === 1
+    const first = !body.contents.at(-1)?.parts?.every((part: any) => part.functionResponse)
     if (!first) {
       assert(body.contents.at(-1).parts.every((part: any) => Object.keys(part.functionResponse.response).join() === 'status'))
     }
@@ -230,6 +233,12 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   })
   assert.equal(show.navigationEvent.kind, 'familyPerson')
   assert.equal(show.navigationEvent.target, (await listResource('family', patientId)).find(row => row.name === 'Kavitha').id)
+  const nameAnswer = await turn(patientPreview, 'patient', 'What is her name?', {
+    name: 'family_memory', args: { mode: 'describe', recent: true },
+  })
+  assert.match(nameAnswer.outcomes[0].message, /Kavitha/)
+  const contextualRequest = modelRequests.find(body => body.contents.at(-1)?.parts?.[0]?.text === 'What is her name?')
+  assert(contextualRequest?.contents.some((item: any) => item.parts?.some((part: any) => part.text === 'என் பொண்ணு ஞாபகமா இருக்கு.')))
   const pictures = await turn(patientPreview, 'patient', "Let's play with pictures.", { name: 'launch_activity', args: { activity: 'pictures' } })
   assert.deepEqual(pictures.navigationEvent, { kind: 'activity', target: 'pictures' })
   const anyActivity = await turn(patientPreview, 'patient', 'I want to play a game.', { name: 'launch_activity', args: {} })
@@ -246,8 +255,7 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   assert.match(next.replyText, /schedule/)
   const blocked = await turn(patientPreview, 'patient', 'delete something', { name: 'delete_record', args: { resource: 'routines', target: base.title } })
   assert.equal(blocked.outcomes[0].status, 'failed')
-  const stopped = await turn(patientPreview, 'patient', 'Stop.')
-  assert.equal(stopped.interactionState, 'cancelled')
+  await request(path + '/patient/stop', 204, patientPreview, {})
   // Exercise the spoken planner branch with real assigned PostgreSQL records.
   const id = (await request('/auth/session', 200, records)).data.id
   const voiceState: AgentContextState = {}
