@@ -1,3 +1,5 @@
+import { todayIn } from '../server/schedule-clock'
+export { todayIn }
 import { demoPatientId, defaultPreferences, type DemoPatient } from './demo'
 
 export const categories = ['Meals', 'Hydration', 'Activities', 'Appointments', 'Family', 'Rest', 'Medication Schedule', 'Custom'] as const
@@ -50,12 +52,6 @@ export const demoSchedules: Record<string, PatientSchedule> = {
 
 export function scheduleTimezone(patient?: DemoPatient) {
   return patient?.profile?.timezone || defaultPreferences.timezone
-}
-
-export function todayIn(timeZone: string, now = new Date()) {
-  const parts = new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'long' }).formatToParts(now)
-  const part = (type: string) => parts.find(value => value.type === type)?.value
-  return { date: [part('year'), part('month'), part('day')].join('-'), weekday: part('weekday') }
 }
 
 export function occursToday(entry: ScheduleEntry, today: ReturnType<typeof todayIn>) {

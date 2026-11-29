@@ -1,3 +1,4 @@
+import { ConnectedSchedule } from './live-schedule'
 import { usePatientLanguage } from './patient-language'
 import { VoicePreview } from './patient-voice'
 import { useState, type FormEvent } from 'react'
@@ -203,7 +204,7 @@ export function CaregiverSchedule({ kind, patients, schedules, onChange, connect
   </>
 }
 
-export function PatientToday({ schedule, timeZone }: { schedule: PatientSchedule; timeZone: string }) {
+export function PatientToday({ schedule, timeZone, patientId, gentle = false }: { schedule: PatientSchedule; timeZone: string; patientId?: string; gentle?: boolean }) {
   const { t } = usePatientLanguage()
   const now = new Date()
   const clock = new Intl.DateTimeFormat('en-GB', {
@@ -231,9 +232,9 @@ export function PatientToday({ schedule, timeZone }: { schedule: PatientSchedule
       {currentRoutine && <p><strong>{t('Current activity')}</strong> · {currentRoutine.title} · {formatTime(currentRoutine.time)}</p>}
       {nextRoutine && <p><strong>{t('Next activity')}</strong> · {nextRoutine.title} · {formatTime(nextRoutine.time)}</p>}
       {!currentRoutine && !nextRoutine && <p>There are no activities planned for today.</p>}
-      <VoicePreview label="Hear my schedule" text={routinePreview} />
+      {!patientId && <VoicePreview label="Hear my schedule" text={routinePreview} />}
     </Card>
-    <Card className="panel reminder-panel">
+    {patientId ? <ConnectedSchedule key={patientId} patientId={patientId} gentle={gentle} /> : <Card className="panel reminder-panel">
       <h2>{t('Reminder preview')}</h2>
       <p>{t('Choose a reminder to try it. This demo sends no alerts.')}</p>
       {current ? <>
@@ -251,7 +252,7 @@ export function PatientToday({ schedule, timeZone }: { schedule: PatientSchedule
         }}>{entry.title}</button>)}
       </div> : <p>There are no visual reminders for today.</p>}
       <p role="status" className="reminder-feedback">{feedback && <span>{feedback}</span>}</p>
-    </Card>
+    </Card>}
     <section aria-labelledby="today-schedule">
       <h2 id="today-schedule">{t('All activities')}</h2>
       {routines.length ? <ul className="today-grid">

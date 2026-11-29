@@ -3,6 +3,7 @@ import { adminApi } from './admin-api.ts'
 import { auth, requireStaff, verifyOrigin } from './auth.ts'
 import { database } from './database.ts'
 import { getPatient, listPatients, updatePatient } from './patients-repository.ts'
+import { scheduleApi } from './schedule-voice.ts'
 import { voiceApi } from './voice-api.ts'
 import { patientResources } from './patient-resources.ts'
 import { ApiError, activityCategories, bool, choice, choices, ids, integer, invalid, languages, object, storyCategories, text, uuid } from './api-validation.ts'
@@ -124,6 +125,7 @@ patient.put('/story-preferences', async (req, res) => {
   res.json({ data: prefs })
 })
 
+patient.use('/schedule', scheduleApi)
 patient.use('/voice', voiceApi)
 patient.use(patientResources)
 

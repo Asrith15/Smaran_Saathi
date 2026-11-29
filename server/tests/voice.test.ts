@@ -5,6 +5,9 @@ import express from 'express'
 import { activityPrompts } from '../activity-prompts.ts'
 import { storyLanguageNotice, storySections } from '../story-sections.ts'
 import { groundedFamilyReply } from '../family-voice.ts'
+import { scheduleClock } from '../schedule-clock.ts'
+import { scheduleIntent } from '../schedule-phrases.ts'
+import { scheduleApi } from '../schedule-voice.ts'
 import { database } from '../database.ts'
 import { apiErrors } from '../api.ts'
 import { checkClip, maxClipSize, readReply, voices } from '../sarvam-voice.ts'
@@ -65,6 +68,17 @@ test('family answering rejects invented values and partial sentences', () => {
   assert.equal(groundedFamilyReply('{"field":"name","quote":"Arjun"}', facts, 'English'), 'I don’t have that information here.')
 })
 
+test('uses the patient’s local date and conservative reminder commands', () => {
+  const instant = new Date('2026-11-28T19:00:00Z')
+  assert.deepEqual(scheduleClock('Asia/Kolkata', instant), { date: '2026-11-29', weekday: 7, time: '00:30' })
+  assert.deepEqual(scheduleClock('America/New_York', instant), { date: '2026-11-28', weekday: 6, time: '14:00' })
+  assert.equal(scheduleIntent('What’s next?', 'English', 'routine'), 'next')
+  assert.equal(scheduleIntent('இன்றைய அட்டவணை.', 'Tamil', 'routine'), 'today')
+  assert.equal(scheduleIntent('Remind me later.', 'English', 'reminder'), 'later')
+  assert.equal(scheduleIntent('I am not done.', 'English', 'reminder'), undefined)
+  assert.equal(scheduleIntent('Do not repeat.', 'English', 'reminder'), undefined)
+})
+
 test('voice endpoints use safe configuration, provider contracts and text fallback', async t => {
   const realFetch = globalThis.fetch
   const app = express()
@@ -77,6 +91,7 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     next()
   })
   app.use('/voice', voiceApi)
+  app.use('/schedule', scheduleApi)
   app.use(apiErrors)
   const server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -96,6 +111,12 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   let activeActivity = false
   let activeStory = false
   let activeFamily = false
+  let activeSchedule = false
+  let scheduledState: 'open' | 'later' | 'done' = 'open'
+  let scheduledVoice = true
+  let scheduledExists = true
+  const reminderId = '50000000-0000-4000-8000-000000000001'
+  const date = scheduleClock('Asia/Kolkata').date
   let photo = false
   let allowFamily = true
   let familySelection = '{"field":"name","quote":"Kavitha"}'
@@ -105,6 +126,19 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const sourceText = 'ஒரு மல்லிகைப் பூ மலர்ந்தது.'
   let storyLanguage = 'Tamil'
   t.mock.method(database, 'query', async (_sql, params) => {
+    if (activeSchedule) {
+      assert.equal(params[0], 'fixture-patient')
+      assert.equal(params[1], date)
+      if (_sql.includes('FROM routines')) {
+        return { rows: params[3] ? [{ title: 'Walk', time: '20:00' }] : [{ title: 'Breakfast', time: '09:00' }, { title: 'Walk', time: '20:00' }] }
+      }
+      if (_sql.includes('INSERT INTO reminder_occurrences')) {
+        if (scheduledState !== 'done') scheduledState = params[4]
+        return { rows: [{ state: scheduledState }] }
+      }
+      return { rows: scheduledExists ? [{ id: reminderId, title: 'Water', description: 'Have some water.',
+        time: '09:00', voice: scheduledVoice, due: true, state: scheduledState, responseOptions: ['done', 'later', 'repeat'] }] : [] }
+    }
     if (activeFamily) {
       assert.deepEqual(params, ['fixture-patient', familyId])
       assert.match(_sql, /patient_id = \$1 AND id = \$2/)
@@ -157,6 +191,12 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     assert.equal(body.language_code, 'ta-IN')
     assert.equal(body.speaker, 'gokul_ta_narration')
     if (body.output_audio_codec === 'mp3') {
+      if (activeSchedule) {
+        assert.match(body.text, /Walk|Breakfast|Water|முடிந்தது|பிறகு|பொத்தான்களைப்/)
+        const mp3 = Buffer.alloc(128)
+        mp3.write('ID3')
+        return Response.json({ audios: [mp3.toString('base64')] })
+      }
       assert.equal(body.text, activeFamily
         ? photo ? 'படக் குறிப்பு: A garden' : 'பெயர்: Kavitha\nஉறவு: Daughter'
         : storyLanguage === 'Tamil' ? sourceText : storyLanguageNotice.Tamil)
@@ -289,5 +329,44 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   assert.equal(grounded.reply, 'பெயர்: Kavitha')
   familySelection = '{"field":"name","quote":"Not saved"}'
   assert.equal((await (await askFamily()).json()).data.reply, 'அந்தத் தகவல் என்னிடம் இல்லை.')
+
+
+  currentUser = 'schedule-fixture'
+  activeFamily = false
+  activeSchedule = true
+  const state = (action: string, localDate = date) => realFetch(url.replace('/voice', '/schedule/reminder-state'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reminderId, date: localDate, state: action }),
+  })
+  const readSchedule = (mode: string) => realFetch(`${url}/schedule-readout`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reminderId, date, language: 'Tamil', pace: 'gentle', mode }),
+  })
+  assert.equal((await state('done', '2000-01-01')).status, 409)
+  scheduledExists = false
+  assert.equal((await readSchedule('reminder')).status, 404)
+  scheduledExists = true
+  scheduledVoice = false
+  assert.equal((await readSchedule('reminder')).status, 404)
+  scheduledVoice = true
+  assert.match((await (await readSchedule('reminder')).json()).data.reply, /Water/)
+  assert.match((await (await readSchedule('next')).json()).data.reply, /20:00, Walk/)
+  speech = 'இன்றைய அட்டவணை'
+  const routine = (await (await turn(clip(), '?language=Tamil&schedule=routine')).json()).data
+  assert.match(routine.reply, /09:00, Breakfast.*20:00, Walk/)
+  const respondByVoice = () => turn(clip(), `?language=Tamil&schedule=reminder&reminderId=${reminderId}&date=${date}`)
+  speech = 'இன்னும் முடியவில்லை'
+  const unclearReminder = (await (await respondByVoice()).json()).data
+  assert.deepEqual(Object.keys(unclearReminder).sort(), ['audio', 'reply'])
+  assert.equal(scheduledState, 'open')
+  speech = 'பிறகு நினைவூட்டுங்கள்'
+  assert.equal((await (await respondByVoice()).json()).data.state, 'later')
+  delete process.env.SARVAM_API_KEY
+  assert.equal((await (await state('done')).json()).data.state, 'done')
+  assert.equal((await (await state('later')).json()).data.state, 'done')
+  process.env.SARVAM_API_KEY = 'mock-only'
+  assert.equal((await readSchedule('reminder')).status, 404)
+  const listed = (await (await realFetch(url.replace('/voice', '/schedule/reminders'))).json()).data
+  assert.equal(listed.items[0].state, 'done')
 
 })

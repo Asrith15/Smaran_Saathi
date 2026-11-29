@@ -7,6 +7,8 @@ import { checkClip, maxClipSize, replyAboutFamily, replyTo, sarvamKey, synthesiz
 import { activityPrompts, voiceActivityIds, type VoiceActivityId } from './activity-prompts.ts'
 import { storyLanguageNotice, storySections } from './story-sections.ts'
 import { factsForVoice, familyReadout } from './family-voice.ts'
+import { activeReminder, patientClock, reminderText, routineText, saveReminderState, scheduleVoiceText } from './schedule-voice.ts'
+import { scheduleIntent } from './schedule-phrases.ts'
 import { database } from './database.ts'
 
 export const voiceApi = Router()
@@ -121,14 +123,62 @@ voiceApi.post('/family-details', limit, useVoice(async (req, res, key, signal) =
   if (!res.destroyed) res.json({ data: { reply, audio } })
 }))
 
+voiceApi.post('/schedule-readout', limit, useVoice(async (req, res, key, signal) => {
+  const body = object(req.body)
+  const language = choice(body, 'language', Object.keys(voices)) as VoiceLanguage
+  const pace = choice(body, 'pace', Object.keys(voicePaces)) as VoicePace
+  const mode = choice(body, 'mode', ['today', 'next', 'reminder'])
+  const clock = patientClock(res.locals.patient)
+  const patient = res.locals.patientId
+  let reply: string
+  if (mode === 'reminder') {
+    const item = await activeReminder(patient, clock, body)
+    if (!item.voice || item.state === 'done') throw new ApiError(404, 'This spoken reminder is no longer available.')
+    reply = reminderText(item, language)
+  } else {
+    reply = await routineText(patient, clock, language, mode === 'next' ? 'next' : 'today')
+  }
+  const audio = await synthesize(reply, language, pace, key, signal, 'mp3').catch(() => null)
+  if (!res.destroyed) res.json({ data: { reply, audio } })
+}))
+
 voiceApi.post('/turn', limit, raw({ type: 'audio/wav', limit: maxClipSize, inflate: false }), useVoice(async (req, res, key, signal) => {
   if (!req.is('audio/wav')) throw new ApiError(415, 'Send an audio/wav recording.')
   const language = choice(req.query, 'language', Object.keys(voices)) as VoiceLanguage
   const pace = req.query.pace === undefined ? 'normal' : choice(req.query, 'pace', Object.keys(voicePaces)) as VoicePace
   const clip = checkClip(req.body)
+  const wantsSchedule = req.query.schedule !== undefined
   const wantsFamily = req.query.familyId !== undefined || req.query.familyType !== undefined
-  if ([wantsFamily, req.query.activity !== undefined, req.query.storyId !== undefined].filter(Boolean).length > 1) {
+  if ([wantsSchedule, wantsFamily, req.query.activity !== undefined, req.query.storyId !== undefined].filter(Boolean).length > 1) {
     throw new ApiError(400, 'Choose one voice context.')
+  }
+  if (wantsSchedule) {
+    const mode = choice(req.query, 'schedule', ['routine', 'reminder']) as 'routine' | 'reminder'
+    const clock = patientClock(res.locals.patient)
+    const patient = res.locals.patientId
+    const item = mode === 'reminder' ? await activeReminder(patient, clock, req.query) : undefined
+    if (item && (!item.voice || item.state === 'done')) throw new ApiError(404, 'This spoken reminder is no longer available.')
+    const question = await transcribe(clip, language, key, signal).catch(error => {
+      if (error instanceof ApiError && error.status === 422) return ''
+      throw error
+    })
+    const intent = scheduleIntent(question, language, mode)
+    let state: 'done' | 'later' | undefined
+    let reply: string = scheduleVoiceText(language, 'unclear')
+    if (intent === 'today' || intent === 'next') {
+      reply = await routineText(patient, patientClock(res.locals.patient), language, intent)
+    } else if (item && intent && item.responseOptions.includes(intent)) {
+      if (intent === 'repeat') reply = reminderText(item, language)
+      else {
+        const currentClock = patientClock(res.locals.patient)
+        if (clock.date !== currentClock.date) throw new ApiError(409, 'The local day has changed. Refresh today’s reminders.')
+        state = await saveReminderState(patient, currentClock, item.id, intent)
+        reply = scheduleVoiceText(language, state)
+      }
+    }
+    const audio = await synthesize(reply, language, pace, key, signal, 'mp3').catch(() => null)
+    if (!res.destroyed) res.json({ data: { reply, audio, state } })
+    return
   }
   if (wantsFamily) {
     const facts = await factsForVoice(res.locals.patientId, req.query)
