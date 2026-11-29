@@ -39,7 +39,7 @@ const patient = [
   tool('launch_story', 'Start narration from an available story in the selected language. Set another for a different story.', { another: flag }),
 ]
 
-export const patientIdentityFields = ['name', 'age', 'city'] as const
+export const patientIdentityFields = ['name', 'age', 'city', 'dateOfBirth', 'phone', 'email', 'address', 'emergencyContacts'] as const
 const caregiver = [
   tool('open_photo_editor', 'Open the file and camera controls for an exact named family member or album photo. Leave target blank to open a new album photo or the just-added family member.', {
     resource: enumeration(['family', 'photos']), target: str,
@@ -73,7 +73,9 @@ const caregiver = [
   tool('set_profile', 'Propose changes to supported patient preferences. Only include explicitly requested settings.', {
     language: enumeration(languages),
     fields: fields({
-      name: str, age: { type: 'integer' }, city: str, preferredName: str, gender: str, timezone: str,
+      name: str, age: { type: 'integer' }, city: str, dateOfBirth: str, phone: str, email: str, address: str,
+      emergencyContacts: array(fields({ name: str, relationship: str, phone: str, email: str }, ['name', 'relationship', 'phone'])),
+      preferredName: str, gender: str, timezone: str,
       speakingStyle: str, pace: enumeration(['Slow', 'Normal']), responseLength: enumeration(['Short', 'Moderate', 'Detailed']),
       addressStyle: str, favoriteTopics: str, avoidTopics: str, textSize: enumeration(['Normal', 'Large', 'Extra Large']),
       voiceSpeed: enumeration(['Slow', 'Normal']), simpleInterface: flag, reducedAnimation: flag, highContrast: flag,

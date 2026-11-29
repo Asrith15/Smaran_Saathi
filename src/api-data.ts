@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ActivitySettings } from './activity-data'
+import type { ActivityPlay, ActivitySettings } from './activity-data'
 import type { Caregiver, DemoPatient } from './demo'
 import type { AlbumPhoto, FamilyCollection, FamilyMember } from './family-data'
 import type { PatientSchedule, ScheduleEntry } from './schedule-data'
@@ -35,10 +35,11 @@ export async function request<T>(path: string, options?: { method: string; body?
   return envelope.data as T
 }
 
-type PatientData = { family: FamilyCollection; schedule: PatientSchedule; activity: ActivitySettings; library: StoryLibrary }
+type PatientData = { family: FamilyCollection; schedule: PatientSchedule; activity: ActivitySettings; library: StoryLibrary; history: ActivityPlay[] }
 type ApiData = {
   caregivers: Caregiver[]
   patients: DemoPatient[]
+  caregiverProfile?: Caregiver
   catalog: CatalogEntry[]
   records: Record<string, PatientData>
 }
@@ -50,9 +51,17 @@ function photosWithPlaceholders<T extends { id: string; imageVersion?: string | 
   }))
 }
 
+function patientWithPhoto(patient: DemoPatient): DemoPatient {
+  const photo = {
+    ...patient,
+    imageUrl: patient.imageVersion ? `/api/patients/${patient.id}/photo?v=${patient.imageVersion}` : undefined,
+  }
+  return photo
+}
+
 async function loadPatient(id: string, signal: AbortSignal): Promise<PatientData> {
   const path = `/patients/${id}`
-  const [members, photos, routines, reminders, activity, stories, preferences] = await Promise.all([
+  const [members, photos, routines, reminders, activity, stories, preferences, history] = await Promise.all([
     request<Omit<FamilyMember, 'photo'>[]>(`${path}/family`, undefined, signal),
     request<Omit<AlbumPhoto, 'photo'>[]>(`${path}/photos`, undefined, signal),
     request<ScheduleEntry[]>(`${path}/routines`, undefined, signal),
@@ -60,10 +69,11 @@ async function loadPatient(id: string, signal: AbortSignal): Promise<PatientData
     request<ActivitySettings>(`${path}/activity-preferences`, undefined, signal),
     request<ApiStory[]>(`${path}/stories`, undefined, signal),
     request<StoryPreferences>(`${path}/story-preferences`, undefined, signal),
+    request<ActivityPlay[]>(`${path}/activity-history`, undefined, signal),
   ])
   return {
     family: { members: photosWithPlaceholders(members, path + '/family'), photos: photosWithPlaceholders(photos, path + '/photos') },
-    schedule: { routines, reminders }, activity,
+    schedule: { routines, reminders }, activity, history,
     library: {
       ...preferences, samples: stories.filter(story => story.sample), custom: stories.filter(story => !story.sample),
       history: [],
@@ -86,9 +96,16 @@ async function load(user: StaffSession, signal: AbortSignal): Promise<ApiData> {
   const [rows, catalog] = await Promise.all([
     request<ApiPatient[]>('/patients', undefined, signal), request<CatalogEntry[]>('/activities', undefined, signal),
   ])
-  const patients = rows.map(({ age, ...patient }) => ({ ...patient, age: age ?? undefined, caregiverId: user.id }))
+  const [caregiverProfile] = await Promise.all([
+    request<Caregiver>('/caregiver/profile', undefined, signal),
+  ])
+  const patients = rows.map(({ age, ...patient }) => patientWithPhoto({ ...patient, age: age ?? undefined, caregiverId: user.id }))
   const records = Object.fromEntries(await Promise.all(patients.map(async ({ id }) => [id, await loadPatient(id, signal)])))
-  return { patients, catalog, records, caregivers: [] }
+  const profile = {
+    ...caregiverProfile,
+    imageUrl: caregiverProfile.imageVersion ? '/api/caregiver/profile/photo?v=' + caregiverProfile.imageVersion : undefined,
+  }
+  return { patients, catalog, records, caregivers: [], caregiverProfile: profile }
 }
 
 type Item = { id: string }
@@ -187,7 +204,7 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
         data: {
           ...current.data, records: { ...current.data.records, [id]: record },
           patients: profile ? current.data.patients.map(patient => patient.id === id
-            ? { ...patient, ...profile, age: profile.age ?? undefined } : patient) : current.data.patients,
+            ? patientWithPhoto({ ...patient, ...profile, age: profile.age ?? undefined }) : patient) : current.data.patients,
         },
       } : current)
     })
@@ -204,7 +221,7 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
         mode: 'api', data: {
           ...current.data, records: { ...current.data.records, [id]: record },
           patients: current.data.patients.map(patient => patient.id === id
-            ? { ...patient, ...profile, age: profile.age ?? undefined } : patient),
+            ? patientWithPhoto({ ...patient, ...profile, age: profile.age ?? undefined }) : patient),
         },
       } : current)
     } catch (failure) {
@@ -216,12 +233,52 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
     }
   }
 
+  const refreshRef = useRef<(id: string) => Promise<void>>(async () => undefined)
+  refreshRef.current = refreshPatient
   async function adminWrite(path: string, method: string, body: unknown) {
     if (user?.role !== 'admin' || state.mode !== 'api') return false
     return perform(async () => { await request(path, { method, body }) }, async () => {
       setState({ mode: 'api', data: await load(user, AbortSignal.timeout(12000)) })
     })
   }
+
+  const refreshLatest = useRef<() => Promise<void>>(async () => undefined)
+  refreshLatest.current = async () => {
+    if (!user || busy.current) return
+    try {
+      const data = await load(user, AbortSignal.timeout(12000))
+      setState({ mode: 'api', data })
+    } catch (failure) {
+      if (failure instanceof RequestError && failure.status === 401) expired.current()
+      else {
+        setReloadRequired(true)
+        setError('Live updates are unavailable. Reload to see the latest records.')
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (state.mode !== 'api' || !user) return
+    const stream = new EventSource('/api/events')
+    stream.addEventListener('open', () => void refreshLatest.current())
+    stream.addEventListener('change', event => {
+      if (busy.current) return
+      let change: { patientId?: string; userId?: string; table?: string }
+      try {
+        change = JSON.parse((event as MessageEvent<string>).data) as { patientId?: string; userId?: string; table?: string }
+      } catch {
+        return
+      }
+      if (user.role === 'admin' || change.userId === user.id) {
+        void refreshLatest.current()
+      } else if (change.table === 'caregiver_patient_assignments') {
+        void refreshLatest.current()
+      } else if (change.patientId) {
+        void refreshRef.current(change.patientId)
+      }
+    })
+    return () => stream.close()
+  }, [state.mode, user?.id, user?.role])
 
   return {
     state, pending, error, reloadRequired, refreshPatient,
@@ -233,7 +290,12 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
       `/admin/patients/${id}/assignment`, 'PUT', { caregiverId: caregiverId || null },
     ),
     saveProfile: (patient: DemoPatient) => write(patient.id, async path => {
-      await request(path, { method: 'PUT', body: patient })
+      const image = patient.photo ? await encodePhoto(patient.photo) : undefined
+      const { photo: _photo, ...record } = patient
+      await request(path, {
+        method: 'PUT', contentType: image || patient.removeImage ? 'application/vnd.smaransaathi.profile+json' : undefined,
+        body: image || patient.removeImage ? { ...record, image: image ?? null } : record,
+      })
     }, true),
     saveFamily: (id: string, family: FamilyCollection) => write(id, async (path, record) => {
       // An editor changes only one collection per action.
@@ -257,5 +319,26 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
         await request(`${path}/story-preferences`, { method: 'PUT', body: { categories, languages, disabled, favorites } })
       }
     }),
+    recordActivity: (id: string, activity: ActivityPlay['activity']) => write(id, async path => {
+      await request(`${path}/activity-history`, { method: 'POST', body: { activity } })
+    }),
+    saveCaregiverProfile: (profile: Caregiver, photo?: File | null) => perform(async () => {
+      const image = photo ? await encodePhoto(photo) : undefined
+      const body = image || photo === null
+        ? { ...profile, image: image ?? null } : profile
+      await request('/caregiver/profile', {
+        method: 'PUT', contentType: image || photo === null ? 'application/vnd.smaransaathi.profile+json' : undefined, body,
+      })
+    }, async () => {
+      if (!user) return
+      setState({ mode: 'api', data: await load(user, AbortSignal.timeout(12000)) })
+    }),
   }
+}
+
+async function encodePhoto(photo: File) {
+  const bytes = new Uint8Array(await photo.arrayBuffer())
+  const chunks: string[] = []
+  for (let index = 0; index < bytes.length; index += 8192) chunks.push(String.fromCharCode(...bytes.subarray(index, index + 8192)))
+  return { type: photo.type, base64: btoa(chunks.join('')) }
 }

@@ -1,4 +1,5 @@
 import { database } from './database.ts'
+import { ApiError } from './api-validation.ts'
 
 type PatientSummary = {
   id: string
@@ -11,7 +12,9 @@ type PatientSummary = {
 
 export async function listAssignedPatients(caregiverId: string): Promise<PatientSummary[]> {
   const { rows } = await database.query<PatientSummary>(`
-    SELECT p.id, p.name, p.preferred_name, p.age, p.preferred_language, p.timezone
+    SELECT p.id, p.name, p.preferred_name,
+      COALESCE(EXTRACT(YEAR FROM age(CURRENT_DATE, p.date_of_birth))::smallint, p.age) AS age,
+      p.preferred_language, p.timezone
     FROM patients p
     JOIN caregiver_patient_assignments a ON a.patient_id = p.id
     WHERE a.caregiver_id = $1
@@ -21,7 +24,10 @@ export async function listAssignedPatients(caregiverId: string): Promise<Patient
 }
 
 const profileFields = `
-  id, name, age, COALESCE(city, '') AS city,
+  id, name, COALESCE(EXTRACT(YEAR FROM age(CURRENT_DATE, date_of_birth))::smallint, age) AS age,
+  COALESCE(city, '') AS city, to_char(date_of_birth, 'YYYY-MM-DD') AS "dateOfBirth", phone, email, address,
+  emergency_contacts AS "emergencyContacts", image_version AS "imageVersion",
+  image_version IS NOT NULL AS "hasPhoto", profile_version AS version,
   jsonb_build_object(
     'preferredName', COALESCE(preferred_name, ''), 'gender', COALESCE(gender, ''),
     'primaryLanguage', preferred_language, 'additionalLanguages', additional_languages,
@@ -51,13 +57,37 @@ export async function getPatient(id: string, caregiverId: string) {
   `, [id, caregiverId])).rows[0]
 }
 
-export async function updatePatient(id: string, fields: unknown[]) {
-  const { rows } = await database.query(`
-    UPDATE patients SET name=$2, age=$3, city=$4, preferred_name=$5, gender=$6, timezone=$7,
-      preferred_language=$8, additional_languages=$9, caregiver_notes=$10, speaking_style=$11,
-      speaking_pace=$12, response_length=$13, address_style=$14, favorite_topics=$15, avoid_topics=$16,
-      text_size=$17, voice_speed=$18, simple_interface=$19, reduced_animation=$20, high_contrast=$21
-    WHERE id=$1 RETURNING ${profileFields}
-  `, [id, ...fields])
-  return rows[0]
+export async function updatePatient(id: string, fields: unknown[], image?: {
+  image_bytes: Buffer | null; image_type: string | null; image_version: string | null
+}, expectedVersion?: number) {
+  const client = await database.connect()
+  try {
+    await client.query('BEGIN')
+    const imageFields = image ? ', image_bytes=$28, image_type=$29, image_version=$30' : ''
+    const { rows } = await client.query(`
+      UPDATE patients SET name=$2,
+        age=CASE WHEN $8::date IS NULL THEN $3 ELSE EXTRACT(YEAR FROM age(CURRENT_DATE, $8::date))::smallint END,
+        city=$4, phone=$5, email=$6, address=$7, date_of_birth=$8, emergency_contacts=$9::jsonb,
+        preferred_name=$10, gender=$11, timezone=$12, preferred_language=$13, additional_languages=$14,
+        caregiver_notes=$15, speaking_style=$16, speaking_pace=$17, response_length=$18,
+        address_style=$19, favorite_topics=$20, avoid_topics=$21, text_size=$22, voice_speed=$23,
+        simple_interface=$24, reduced_animation=$25, high_contrast=$26${imageFields},
+        profile_version=profile_version+1, updated_at=now()
+      WHERE id=$1 AND ($27::integer IS NULL OR profile_version=$27)
+      RETURNING ${profileFields}
+    `, image
+      ? [id, ...fields, expectedVersion ?? null, image.image_bytes, image.image_type, image.image_version]
+      : [id, ...fields, expectedVersion ?? null])
+    if (!rows[0]) {
+      const { rowCount } = await client.query('SELECT 1 FROM patients WHERE id=$1', [id])
+      if (rowCount) throw new ApiError(409, 'This profile changed elsewhere. Reload it before saving again.')
+    }
+    await client.query('COMMIT')
+    return rows[0]
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
 }

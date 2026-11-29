@@ -1,5 +1,14 @@
-export type Caregiver = { id: string; name: string; email: string; active: boolean }
-export type DemoPatient = { id: string; name: string; age?: number; city: string; caregiverId: string; profile?: PatientPreferences }
+export type Caregiver = {
+  id: string; name: string; email: string; active: boolean
+  phone?: string; address?: string; imageVersion?: string | null; imageUrl?: string; version?: number
+}
+export type EmergencyContact = { name: string; relationship: string; phone: string; email?: string }
+export type DemoPatient = {
+  id: string; name: string; age?: number; city: string; caregiverId: string; profile?: PatientPreferences
+  dateOfBirth?: string | null; phone?: string; email?: string; address?: string
+  emergencyContacts?: EmergencyContact[]; imageVersion?: string | null; imageUrl?: string; version?: number
+  photo?: File | null; removeImage?: boolean
+}
 
 export const languages = ['English', 'Tamil', 'Hindi', 'Kannada', 'Telugu', 'Malayalam', 'Bengali'] as const
 type Language = typeof languages[number]

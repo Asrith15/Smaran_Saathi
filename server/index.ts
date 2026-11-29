@@ -1,6 +1,7 @@
 import express from 'express'
 import { api, apiErrors } from './api.ts'
 import { checkDatabase, database } from './database.ts'
+import { startChangeListener, stopChangeListener } from './realtime.ts'
 
 const host = process.env.SERVER_HOST ?? '127.0.0.1'
 const port = Number(process.env.SERVER_PORT ?? '3001')
@@ -22,6 +23,7 @@ if (process.env.NODE_ENV === 'production') {
 
 const app = express()
 app.disable('x-powered-by')
+app.set('trust proxy', 1)
 
 app.get('/api/health', async (_request, response) => {
   response.set('Cache-Control', 'no-store')
@@ -33,14 +35,22 @@ app.get('/api/health', async (_request, response) => {
   }
 })
 
-app.use('/api', express.json({ limit: '64kb' }), api)
+app.use('/api', express.json({
+  limit: '64kb',
+  type: request => !/^application\/vnd\.smaransaathi\./i.test(request.headers['content-type'] ?? ''),
+}), api)
 app.use(apiErrors)
 
 const server = app.listen(port, host, () => {
   console.log(`SmaranSaathi API listening on ${host}:${port}`)
+  startChangeListener()
 })
 
 function shutdown() {
+  void stopChangeListener().catch(() => {
+    console.error('Could not close the real-time database listener cleanly.')
+    process.exitCode = 1
+  })
   server.close(() => {
     void database.end().catch(() => {
       console.error('Could not close the database pool cleanly.')

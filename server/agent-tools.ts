@@ -184,7 +184,9 @@ const recordFields = {
   stories: ['title', 'content', 'category', 'language', 'minutes', 'illustration', 'enabled'],
 } as const
 
-const confirmationRows = (fields: Row) => Object.entries(fields).map(([key, value]) => `${key} · ${Array.isArray(value) ? value.join(', ') : String(value)}`)
+const confirmationRows = (fields: Row) => Object.entries(fields).map(([key, value]) =>
+  `${key} · ${Array.isArray(value) ? value.map(item => typeof item === 'object' ? JSON.stringify(item) : String(item)).join('; ')
+    : String(value)}`)
 
 const nextLabels: Record<string, [string, string]> = {
   English: ['Next on your schedule', 'There is nothing else on your schedule today.'],
@@ -296,7 +298,11 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const search = text(args, 'search', 150).toLowerCase()
       if (resource === 'profile') {
         const profile = patient.profile ?? {}
-        const values = Object.fromEntries(['primaryLanguage', 'timezone', ...profileFields].map(key => [key, profile[key]]).filter(([, value]) => value !== undefined))
+        const values = Object.fromEntries([
+          'dateOfBirth', 'phone', 'email', 'address', 'emergencyContacts',
+          'primaryLanguage', 'timezone', ...profileFields,
+        ].map(key => [key, key === 'emergencyContacts' ? patient.emergencyContacts : profile[key]])
+          .filter(([, value]) => value !== undefined))
         return success(tool, 'Saved patient profile.', { rows: [String(patient.name), ...confirmationRows(values)] })
       }
       if (resource === 'activity_preferences') {
@@ -381,13 +387,18 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const primary = args.language === undefined ? undefined : choice(args, 'language', languages)
       if (!primary && !Object.keys(fields).length) return clarify(tool, 'Which patient preference would you like to change?')
       function changes(current: Row) {
-        const { name, age, city, ...preferences } = fields
+        const { name, age, city, dateOfBirth, phone, email, address, emergencyContacts, ...preferences } = fields
         const profile = { ...object(current.profile), ...preferences }
         if (primary) {
           profile.primaryLanguage = primary
           profile.additionalLanguages = (profile.additionalLanguages as string[]).filter(value => value !== primary)
         }
-        return { ...current, ...(name !== undefined && { name }), ...(age !== undefined && { age }), ...(city !== undefined && { city }), profile }
+        return {
+          ...current, ...(name !== undefined && { name }), ...(age !== undefined && { age }),
+          ...(city !== undefined && { city }), ...(dateOfBirth !== undefined && { dateOfBirth }),
+          ...(phone !== undefined && { phone }), ...(email !== undefined && { email }),
+          ...(address !== undefined && { address }), ...(emergencyContacts !== undefined && { emergencyContacts }), profile,
+        }
       }
       profileValues(changes(patient))
       return propose(state, tool, now, 'Update these patient preferences?', async () => {
