@@ -1,3 +1,4 @@
+import { navigationModules } from './navigation-registry.ts'
 import { localClockLabel } from './locale-format.ts'
 import { interfaceText } from './ui-messages.ts'
 import { randomUUID } from 'node:crypto'
@@ -12,15 +13,16 @@ import { remindersForToday } from './schedule-voice.ts'
 import type { AgentCall } from './agent-provider.ts'
 
 export type AgentRole = 'caregiver' | 'patient'
-export type AgentContext = { role: AgentRole; patientId: string; userId: string; language: string; now: Date; localDate?: string; voice?: boolean }
-export type AgentEvent = { kind: 'page' | 'activity' | 'story' | 'interface' | 'language' | 'photo' | 'familyPerson'; target: string }
+export type AgentContext = { role: AgentRole; patientId: string; userId: string; language: string; now: Date; localDate?: string; voice?: boolean; selectedPhoto?: string }
+export type AgentEvent = { kind: 'page' | 'activity' | 'story' | 'interface' | 'language' | 'photo' | 'familyPerson' | 'profileEditor' | 'scheduleEditor'; target: string }
 type Row = Record<string, unknown>
-export type Outcome = { tool: string; status: 'success' | 'clarification' | 'confirmation' | 'failed' | 'skipped'; message: string; rows?: string[]; changed?: boolean; speech?: string }
+type SavedContact = { name: string; phone: string; relationship: string; email?: string }
+export type Outcome = { tool: string; status: 'success' | 'clarification' | 'confirmation' | 'failed' | 'skipped'; message: string; rows?: string[]; changed?: boolean; speech?: string; contacts?: { name: string; phone: string }[] }
 type Confirmation = { id: string; summary: string; expires: number; execute: () => Promise<Outcome> }
 type ScheduleName = typeof scheduleNames[number]
 type ScheduleDraft = { resource: ScheduleName; operation: 'create' | 'update'; title?: string; input: Row; id?: string }
 export type AgentContextState = { drafts?: ScheduleDraft[]; lastSchedule?: { resource: ScheduleName; id: string }; lastStory?: string; lastFamily?: string;
-  memoryPerson?: string; lastSpeech?: { text: string; language: string }; slowSpeech?: boolean;
+  memoryPerson?: string; suggestedActivity?: string; lastPhoto?: string; emergencyDraft?: { contactName?: string }; lastSpeech?: { text: string; language: string }; slowSpeech?: boolean;
   recordDraft?: { resource: 'family' | 'photos' | 'stories'; fields: Row }; event?: AgentEvent; confirmation?: Confirmation }
 
 function only(input: unknown, keys: readonly string[]) {
@@ -93,7 +95,13 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
   const title = text(args, 'title', 100) || (previous && 'title' in previous ? previous.title : undefined)
   const date = args.matchDate === undefined ? undefined : dateFrom(text(args, 'matchDate', 10, true), today)
   const period = args.matchPeriod === undefined ? undefined : choice(args, 'matchPeriod', ['morning', 'afternoon', 'evening'])
-  if (!title && !previous?.id && !(mode === 'update' && date)) return clarify(tool, 'What is the name of the routine or reminder?')
+  if (!title && !previous?.id && !(mode === 'update' && date)) {
+    if (mode === 'create') {
+      state.drafts = [{ operation: 'create', resource, input: {} }]
+      if (context.voice) state.event = { kind: 'page', target: resource }
+    }
+    return clarify(tool, resource === 'reminders' ? 'What would you like to remind the patient about?' : 'What should I call this routine?')
+  }
   let existing = previous?.id ? await getResource(resource, context.patientId, previous.id)
     : mode === 'update' && title ? await matchRecord(resource, context.patientId, title) : undefined
   if (!existing && mode === 'update' && date) {
@@ -105,6 +113,10 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
     if (matches.length !== 1) return clarify(tool, matches.length
       ? 'Several schedule entries match. Which one do you mean?' : 'No schedule entry matches that date and time of day.')
     existing = matches[0]
+  }
+  if (existing && context.voice) {
+    state.lastSchedule = { resource, id: existing.id }
+    state.event = { kind: 'scheduleEditor', target: `${resource}:${existing.id}` }
   }
   const start = { ...existing, ...priorInput }
   if (existing && !['time', 'recurrence', 'date', 'days', 'description', 'category', 'enabled', 'voice', 'visual']
@@ -138,12 +150,14 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
     const drafts = state.drafts ??= []
     if (operation === 'correct' && drafts.length) drafts[0] = draft
     else if (drafts.length < 6 && !drafts.some(item => item.resource === resource && item.title === title && item.operation === mode)) drafts.push(draft)
+    if (context.voice && !existing) state.event = { kind: 'page', target: resource }
     return clarify(tool, question)
   }
 
   function complete(saved: Row, message: string, changed = false): Outcome {
     if (operation === 'correct') state.drafts?.shift()
     state.lastSchedule = { resource, id: String(saved.id) }
+    if (changed && context.voice) state.event = { kind: 'page', target: resource }
     return success(tool, message, { rows: [summarize(resource, saved)], changed })
   }
 
@@ -157,11 +171,21 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
       return complete(saved, 'That schedule entry already exists. I kept the existing record.')
     }
   }
-  if (existing && context.voice) {
+  if (context.voice) {
+    state.event = existing ? { kind: 'scheduleEditor', target: `${resource}:${existing.id}` } : { kind: 'page', target: resource }
     return propose(state, tool, context.now, [interfaceText(context.language, 'Save these schedule details:'), summarize(resource, { ...record, time: localClockLabel(String(record.time), context.language) })].join(' '), async () => {
-      const current = await getResource(resource, context.patientId, existing.id)
-      if (JSON.stringify(current) !== JSON.stringify(existing)) throw new ApiError(409, 'This entry changed. Ask again.')
-      return complete(await saveResource(resource, context.patientId, record, existing.id), 'Schedule entry updated.', true)
+      if (existing) {
+        const current = await getResource(resource, context.patientId, existing.id)
+        if (JSON.stringify(current) !== JSON.stringify(existing)) throw new ApiError(409, 'This entry changed. Ask again.')
+      } else {
+        const duplicate = (await listResource(resource, context.patientId)).some(row =>
+          normalized(row.title) === normalized(record.title) && row.time === time && row.recurrence.kind === details.kind &&
+          (details.kind !== 'once' || row.recurrence.date === details.date) &&
+          (details.kind !== 'weekly' || [...row.recurrence.days].sort().join() === [...details.days as string[]].sort().join()))
+        if (duplicate) throw new ApiError(409, 'This entry is already saved.')
+      }
+      return complete(await saveResource(resource, context.patientId, record, existing?.id),
+        existing ? 'Schedule entry updated.' : 'Schedule entry added.', true)
     })
   }
   const saved = await saveResource(resource, context.patientId, record, existing?.id)
@@ -179,7 +203,7 @@ function missingScheduleField(record: Row, language: string) {
 
 export function scheduleQuestion(state: AgentContextState, language = 'English') {
   const draft = state.drafts?.[0]
-  return draft && missingScheduleField(draft.input, language)
+  return draft?.title ? missingScheduleField(draft.input, language) : undefined
 }
 
 const recordFields = {
@@ -229,7 +253,7 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
     case 'family_memory': {
       if (role !== 'patient') invalid('agent tool')
       const args = only(input, ['mode', 'name', 'relationship', 'recent'])
-      const mode = choice(args, 'mode', ['offer', 'show'])
+      const mode = choice(args, 'mode', ['offer', 'show', 'describe'])
       const name = normalized(text(args, 'name', 100))
       const recent = bool(args, 'recent', false)
       const relation = args.relationship === undefined ? undefined :
@@ -249,6 +273,10 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       }
       const person = matches[0]
       state.memoryPerson = person.id
+      if (mode === 'describe') {
+        const description = [person.name, person.relationship, person.description, person.details].filter(Boolean).join('. ')
+        return success(tool, description, { speech: description })
+      }
       if (mode === 'show') {
         state.event = { kind: 'familyPerson', target: person.id }
         return success(tool, interfaceText(language, 'Here is the family gallery.'))
@@ -258,6 +286,25 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
         interfaceText(language, 'You can ask me to show their photographs.'),
       ].join(' ')
       return success(tool, message, { speech: message })
+    }
+    case 'read_identity': {
+      if (role !== 'patient') invalid('agent tool')
+      only(input, [])
+      const reply = [interfaceText(language, 'Name'), patient.name].join(': ')
+      return success(tool, reply, { speech: reply })
+    }
+    case 'request_assistance': {
+      if (role !== 'patient') invalid('agent tool')
+      only(input, [])
+      const contacts = (Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts as SavedContact[] : []).flatMap(contact => {
+        if (typeof contact.name !== 'string' || typeof contact.phone !== 'string') return []
+        const phone = contact.phone.replace(/[ .()-]/g, '')
+        return /^\+?\d{7,15}$/.test(phone) ? [{ name: contact.name, phone }] : []
+      })
+      const message = contacts.length
+        ? 'You can call a saved contact below. If you need urgent help, call local emergency services now.'
+        : 'If you need urgent help, call local emergency services now or ask someone nearby for help.'
+      return success(tool, message, { speech: interfaceText(language, message), contacts })
     }
     case 'support': {
       if (role !== 'patient') invalid('agent tool')
@@ -289,7 +336,10 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const args = only(input, ['page'])
       const target = choice(args, 'page', role === 'patient' ? patientPages : caregiverPages)
       state.event = { kind: 'page', target }
-      return success(tool, 'Opening the requested section.')
+      const modules = navigationModules[role]
+      const guide = modules[target as keyof typeof modules].guidance
+      const message = interfaceText(language, guide)
+      return success(tool, message, { speech: message })
     }
     case 'read_schedule': {
       const args = only(input, ['day', 'category'])
@@ -308,24 +358,33 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
         .sort((a, b) => a.time.localeCompare(b.time))
       const rows = (day === 'next' ? entries.slice(0, 1) : entries.slice(0, 40)).map(row => `${localClockLabel(String(row.time), language)} · ${row.title}`)
       if (role === 'patient') {
+        if (day !== 'next' || category === 'Medication Schedule') state.event = { kind: 'page', target: 'today' }
         const [next, empty] = nextLabels[language]
-        const message = day === 'next' ? (rows.length ? `${next}. ${rows[0]}` : empty) : date
-        return success(tool, message, { rows: day === 'next' ? undefined : rows, speech: day === 'next' ? message : undefined })
+        const label = interfaceText(language, category === 'Medication Schedule' ? 'Medication Schedule' : 'My schedule')
+        const message = day === 'next' ? (rows.length ? `${next}. ${rows[0]}` : empty) : rows.length ? label : empty
+        return success(tool, message, { rows: day === 'next' ? undefined : rows, speech: day === 'next' ? message : [message, ...rows.slice(0, 8)].join('. ') })
       }
       return success(tool, rows.length ? `Schedule for ${date} (${zone}).` : `There are no matching entries for ${date}.`, { rows })
     }
+    case 'suggest_activity':
     case 'launch_activity': {
       if (role !== 'patient') invalid('agent tool')
-      const args = only(input, ['activity'])
+      const args = only(input, tool === 'suggest_activity' ? [] : ['activity'])
       const requested = args.activity === undefined ? undefined : choice(args, 'activity', activityIds)
       const enabled = (await getActivityPreferences(patientId)).enabled
       const { rows } = await database.query<{ id: string }>('SELECT id FROM activities WHERE enabled')
       const available = activityIds.filter(id => rows.some(row => row.id === id) && enabled[id] !== false)
-      const target = requested ?? available[0]
+      const target = requested ?? available.find(id => id === state.suggestedActivity) ?? available[0]
       if (!target || !available.some(id => id === target)) {
         state.event = { kind: 'page', target: 'activities' }
         return clarify(tool, 'That activity is unavailable. You can choose from the activities here.')
       }
+      if (tool === 'suggest_activity') {
+        state.suggestedActivity = target
+        const message = 'Would you like to try a memory activity?'
+        return success(tool, message, { speech: interfaceText(language, message) })
+      }
+      state.suggestedActivity = undefined
       state.event = { kind: 'activity', target }
       return success(tool, 'Opening your activity.')
     }
@@ -348,6 +407,51 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
 
   if (role !== 'caregiver') invalid('agent tool')
   switch (tool) {
+    case 'open_profile_editor': {
+      const target = choice(only(input, ['section']), 'section', ['photo', 'contacts', 'details'])
+      state.event = { kind: 'profileEditor', target }
+      return success(tool, target === 'photo' ? 'Use the camera or file picker, then save the profile.' : 'The patient profile editor is open.')
+    }
+    case 'update_emergency_phone': {
+      const args = only(input, ['name', 'phone'])
+      const contacts: SavedContact[] = Array.isArray(patient.emergencyContacts) ? patient.emergencyContacts : []
+      const name = text(args, 'name', 100) || state.emergencyDraft?.contactName
+      const matches = name ? contacts.filter(contact => normalized(contact.name) === normalized(name)) : contacts
+      state.event = { kind: 'profileEditor', target: 'contacts' }
+      if (matches.length !== 1) {
+        state.emergencyDraft = {}
+        return clarify(tool, 'Which saved emergency contact should I update?')
+      }
+      const contact = matches[0]
+      const phone = text(args, 'phone', 40)
+      if (!phone) {
+        state.emergencyDraft = { contactName: contact.name }
+        return clarify(tool, 'What is the new phone number?')
+      }
+      const changed = { ...patient, emergencyContacts: contacts.map(item => item === contact ? { ...item, phone } : item) }
+      profileValues(changed)
+      return propose(state, tool, now, `Change ${contact.name}’s phone number to ${phone}?`, async () => {
+        const current = await getPatient(patientId, context.userId)
+        if (!current || current.version !== patient.version) throw new ApiError(409, 'The profile changed. Please ask again.')
+        await saveProfile(patientId, changed)
+        state.emergencyDraft = undefined
+        return success(tool, 'Saved.', { changed: true })
+      })
+    }
+    case 'activity_progress': {
+      const args = only(input, ['day', 'open'])
+      const date = dateFrom(text(args, 'day', 10, true), clock.date)
+      if (bool(args, 'open', false)) state.event = { kind: 'page', target: 'activities' }
+      const { rows } = await database.query<{ name: string; completions: number }>(`
+        SELECT a.name, count(*)::int AS completions
+        FROM patient_activity_history h JOIN activities a ON a.id=h.activity_id
+        WHERE h.patient_id=$1 AND (h.completed_at AT TIME ZONE $2)::date=$3::date
+        GROUP BY a.id, a.name ORDER BY a.name
+      `, [patientId, zone, date])
+      const summary = rows.map(row => `${row.name}: ${row.completions}`)
+      const message = summary.length ? 'Recorded activity completions.' : 'No activity completions are recorded for that date.'
+      return success(tool, message, { rows: summary, speech: [interfaceText(language, message), ...summary].join(' ') })
+    }
     case 'open_photo_editor': {
       const args = only(input, ['resource', 'target'])
       const resource = choice(args, 'resource', ['family', 'photos']) as 'family' | 'photos'
@@ -355,6 +459,7 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const row = target ? await matchRecord(resource, patientId, target)
         : resource === 'family' && state.lastFamily ? await getResource(resource, patientId, state.lastFamily) : undefined
       if (resource === 'family' && !row) return clarify(tool, 'Whose photo would you like to add?')
+      if (resource === 'photos' && row) state.lastPhoto = row.id
       state.event = { kind: 'photo', target: row ? `${resource}:${row.id}` : 'photos:new' }
       return success(tool, 'Choose a photo or take one with your device, then save the changes.')
     }
@@ -396,7 +501,10 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
     case 'delete_record': {
       const args = only(input, ['resource', 'target'])
       const resource = choice(args, 'resource', resourceNames) as ResourceName
-      const row = await matchRecord(resource, patientId, text(args, 'target', 160, true))
+      const target = text(args, 'target', 160)
+      const selected = resource === 'photos' && (context.selectedPhoto || state.lastPhoto)
+      if (!target && !selected) return clarify(tool, 'Which saved record should I remove?')
+      const row = target ? await matchRecord(resource, patientId, target) : await getResource(resource, patientId, selected)
       if (row.sample) throw new ApiError(400, 'The shared sample is read-only.')
       const summary = `Delete ${summarize(resource, row)}?`
       return propose(state, tool, now, summary, async () => {
@@ -413,6 +521,7 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const incoming = only(args.fields, recordFields[resource])
       const draft = !target && state.recordDraft?.resource === resource ? state.recordDraft : undefined
       const fields = { ...draft?.fields, ...incoming }
+      if (context.voice && resource === 'family') state.event = { kind: 'page', target: 'family' }
       for (const [key, value] of Object.entries(fields)) {
         if (!(typeof value === 'string' && value.length <= 12000) && typeof value !== 'boolean' && typeof value !== 'number') invalid(key)
       }

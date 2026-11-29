@@ -136,7 +136,7 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
         <label>Email (optional) <input name="email" type="email" maxLength={254} defaultValue={patient.email} /></label>
         <label className="profile-wide">Address (optional) <textarea name="address" maxLength={300} defaultValue={patient.address} /></label>
         <label>Timezone <input name="timezone" placeholder="Asia/Kolkata" maxLength={80} defaultValue={prefs.timezone} /></label>
-        <fieldset className="profile-wide">
+        <fieldset id="patient-editor-contacts" tabIndex={-1} className="profile-wide">
           <legend>Emergency contacts (up to 5)</legend>
           {contacts.map((contact, index) => <div className="emergency-contact" key={index}>
             <label>{tr("Name")}<input value={contact.name} maxLength={100} onChange={event => setContacts(current =>
@@ -156,7 +156,7 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
             Add emergency contact
           </button>
         </fieldset>
-        <div className="profile-wide">
+        <div className="profile-wide" id="patient-editor-photo" tabIndex={-1}>
           <strong>Patient photo</strong>
           {(photoPreview || patient.imageUrl) && <img className="profile-photo-preview" src={photoPreview || patient.imageUrl} alt="Patient profile preview" />}
           <label>Choose a photo<input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {
@@ -230,10 +230,19 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
   </form>
 }
 
-function PatientRecord({ patient, onSave, connected }: { patient: DemoPatient; connected: boolean; onSave: (patient: DemoPatient) => Promise<boolean> }) {
-  const [editing, setEditing] = useState(false)
+function PatientRecord({ patient, onSave, connected, section }: { section?: string; patient: DemoPatient; connected: boolean; onSave: (patient: DemoPatient) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(Boolean(section))
   const [formVersion, setFormVersion] = useState(0)
   const [status, setStatus] = useState('')
+  useEffect(() => {
+    if (!editing || !section) return
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById('patient-editor-' + section)
+      target?.focus()
+      target?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editing, section])
   const initials = patient.name.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()
 
   return <>
@@ -262,6 +271,8 @@ function PatientRecord({ patient, onSave, connected }: { patient: DemoPatient; c
 export function PatientProfile({ patients, onSave, connected }: { patients: DemoPatient[]; connected: boolean; onSave: (patient: DemoPatient) => Promise<boolean> }) {
   const { t: tr } = useLanguage()
   const [params, setParams] = useSearchParams()
+  const requested = params.get('edit')
+  const section = ['photo', 'contacts', 'details'].find(value => value === requested)
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
 
   return <>
@@ -275,7 +286,7 @@ export function PatientProfile({ patients, onSave, connected }: { patients: Demo
           </select>
         </div>
       </div>
-      <PatientRecord connected={connected} key={patient.id} patient={patient} onSave={onSave} />
+      <PatientRecord connected={connected} section={section} key={patient.id + (section ?? '')} patient={patient} onSave={onSave} />
     </> : <Card><p>There are no assigned patients to show.</p></Card>}
   </>
 }

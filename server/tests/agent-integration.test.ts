@@ -1,10 +1,11 @@
+import { runAgentTurn } from '../agent-api.ts'
+import type { AgentContextState } from '../agent-tools.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
 import { hash } from 'bcryptjs'
-import express from 'express'
-import { api, apiErrors } from '../api.ts'
+import { createApiApp } from '../app.ts'
 import { database } from '../database.ts'
 import { getActivityPreferences, saveActivityPreferences } from '../patient-settings.ts'
 import { listResource } from '../patient-resources.ts'
@@ -16,9 +17,8 @@ const isolated = process.env.AGENT_TEST_DATABASE === 'true'
 test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { skip: !isolated }, async t => {
   process.env.AGENT_SYNTHETIC_DEMO = 'true'
   process.env.GEMINI_API_KEY = 'integration-fixture'
-  const app = express()
-  app.use('/api', express.json(), api)
-  app.use(apiErrors)
+  const app = createApiApp()
+  process.env.SARVAM_API_KEY = 'fixture-speech-key'
   const server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
@@ -84,6 +84,11 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   assert.equal(await request(path + '/caregiver', 200, caregiver).then(response => response.data.available), true)
   await request(path + '/caregiver/turn', 401, undefined, { utterance: 'test' })
   await request(path + '/caregiver/turn', 404, unassigned, { utterance: 'test' })
+  const brokenRecording = await fetch(origin + '/api' + path + '/patient/voice?language=English', {
+    method: 'POST', headers: { Cookie: patientPreview!, Origin: origin, 'Content-Type': 'audio/wav' }, body: Buffer.alloc(44),
+  })
+  assert.equal(brokenRecording.status, 400)
+  assert.match((await brokenRecording.json()).error.message, /WAV recording/)
   assert.equal(providerCalls, 0)
 
   function turn(cookie: string | undefined, role: string, utterance: string, ...requested: AgentCall[]) {
@@ -243,4 +248,53 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   assert.equal(blocked.outcomes[0].status, 'failed')
   const stopped = await turn(patientPreview, 'patient', 'Stop.')
   assert.equal(stopped.interactionState, 'cancelled')
+  // Exercise the spoken planner branch with real assigned PostgreSQL records.
+  const id = (await request('/auth/session', 200, records)).data.id
+  const voiceState: AgentContextState = {}
+  const plannerSignal = new AbortController().signal
+  async function voiceTurn(name: string, args: object, role: 'patient' | 'caregiver' = 'caregiver', state = voiceState) {
+    return runAgentTurn({ async begin() {
+      return { calls: [{ name, args }], reply: '', async followUp() { throw new Error('Unexpected follow-up') } }
+    } }, { role, language: 'English', voice: true, now: new Date(), userId: id, patientId }, state, 'Synthetic speech fixture', plannerSignal)
+  }
+
+  const editorRoute = await voiceTurn('open_profile_editor', { section: 'photo' })
+  assert.deepEqual(editorRoute.result.navigationEvent, { kind: 'profileEditor', target: 'photo' })
+  const startReminder = await voiceTurn('schedule_change', { resource: 'reminders', operation: 'create' })
+  assert.equal(startReminder.result.replyText, 'What would you like to remind the patient about?')
+  assert.equal(startReminder.result.navigationEvent?.target, 'reminders')
+  const reminderTitle = prefix + ' saved medication fixture'
+  await voiceTurn('schedule_change', { operation: 'correct', title: reminderTitle, category: 'Medication Schedule' })
+  await voiceTurn('schedule_change', { operation: 'correct', time: '10:00' })
+  const review = await voiceTurn('schedule_change', { operation: 'correct', recurrence: 'daily' })
+  assert.equal(review.result.interactionState, 'confirmation_required')
+  assert(!(await listResource('reminders', patientId)).some(row => row.title === reminderTitle))
+  const completed = await voiceTurn('decide_confirmation', { decision: 'confirm' })
+  assert(completed.result.outcomes[0].changed)
+  const medication = await voiceTurn('read_schedule', { day: 'today', category: 'Medication Schedule' }, 'patient', {})
+  assert.equal(medication.result.navigationEvent?.target, 'today')
+  assert.match(medication.speech ?? '', new RegExp(reminderTitle))
+  const { rows: [previousProfile] } = await database.query('SELECT emergency_contacts FROM patients WHERE id=$1', [patientId])
+  try {
+    const emergencyFixture = [{ name: 'Fixture Contact', relationship: 'Caregiver', phone: '+919990000001' }]
+    await database.query('UPDATE patients SET emergency_contacts=$2::jsonb WHERE id=$1', [patientId, JSON.stringify(emergencyFixture)])
+    const invite = await voiceTurn('update_emergency_phone', {})
+    assert.equal(invite.result.replyText, 'What is the new phone number?')
+    assert.equal(invite.result.navigationEvent?.kind, 'profileEditor')
+    const phoneReview = await voiceTurn('update_emergency_phone', { phone: '+919990000002' })
+    assert.equal(phoneReview.result.interactionState, 'confirmation_required')
+    await voiceTurn('decide_confirmation', { decision: 'confirm' })
+    const support = await voiceTurn('request_assistance', {}, 'patient', {})
+    assert.deepEqual(support.result.outcomes[0].contacts, [{ name: 'Fixture Contact', phone: '+919990000002' }])
+    assert.equal(support.result.navigationEvent, undefined)
+    assert.doesNotMatch(support.result.replyText, /contacted|on the way/)
+  } finally {
+    await database.query('UPDATE patients SET emergency_contacts=$2::jsonb WHERE id=$1',
+      [patientId, JSON.stringify(previousProfile.emergency_contacts)])
+  }
+  const suggestion: AgentContextState = {}
+  assert.equal((await voiceTurn('suggest_activity', {}, 'patient', suggestion)).result.navigationEvent, undefined)
+  assert.equal((await voiceTurn('launch_activity', {}, 'patient', suggestion)).result.navigationEvent?.kind, 'activity')
+  assert.equal((await voiceTurn('open_profile_editor', { section: 'photo' }, 'patient', {})).result.outcomes[0].status, 'failed')
+
 })

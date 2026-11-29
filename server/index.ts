@@ -1,6 +1,5 @@
-import express from 'express'
-import { api, apiErrors } from './api.ts'
-import { checkDatabase, database } from './database.ts'
+import { createApiApp } from './app.ts'
+import { database } from './database.ts'
 import { startChangeListener, stopChangeListener } from './realtime.ts'
 
 const host = process.env.SERVER_HOST ?? '127.0.0.1'
@@ -21,26 +20,7 @@ if (process.env.NODE_ENV === 'production') {
   }
 }
 
-const app = express()
-app.disable('x-powered-by')
-app.set('trust proxy', 1)
-
-app.get('/api/health', async (_request, response) => {
-  response.set('Cache-Control', 'no-store')
-  try {
-    await checkDatabase()
-    response.status(200).json({ status: 'ok', database: 'connected' })
-  } catch {
-    response.status(503).json({ status: 'degraded', database: 'unavailable' })
-  }
-})
-
-app.use('/api', express.json({
-  limit: '64kb',
-  type: request => !/^application\/vnd\.smaransaathi\./i.test(request.headers['content-type'] ?? ''),
-}), api)
-app.use(apiErrors)
-
+const app = createApiApp()
 const server = app.listen(port, host, () => {
   console.log(`SmaranSaathi API listening on ${host}:${port}`)
   startChangeListener()

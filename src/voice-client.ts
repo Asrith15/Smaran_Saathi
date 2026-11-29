@@ -9,7 +9,11 @@ export async function sendRecording<T = Turn>(path: string, clip: Blob, signal: 
     method: 'POST', headers: { 'Content-Type': 'audio/wav' },
     body: clip, signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
   })
-  if (!response.ok) throw new RequestError(response.status, 'Voice request failed.')
+  if (!response.ok) {
+    const payload = response.headers.get('content-type')?.includes('application/json') ? await response.json().catch(() => undefined) : undefined
+    const message = typeof payload?.error?.message === 'string' ? payload.error.message : 'Voice request failed.'
+    throw new RequestError(response.status, message)
+  }
   return (await response.json()).data as T
 }
 

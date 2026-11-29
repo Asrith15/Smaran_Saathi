@@ -1,9 +1,10 @@
+import { navigationModules, moduleHints } from './navigation-registry.ts'
 import { activityCategories, languages, storyCategories, weekdays } from './api-validation.ts'
 import { resourceNames, scheduleCategories } from './patient-resources.ts'
 import type { AgentTool } from './agent-provider.ts'
 
-export const caregiverPages = ['profile', 'family', 'routines', 'reminders', 'activities', 'stories', 'settings'] as const
-export const patientPages = ['home', 'family', 'today', 'activities', 'stories', 'companion'] as const
+export const caregiverPages = Object.keys(navigationModules.caregiver)
+export const patientPages = Object.keys(navigationModules.patient)
 export const activityIds = ['pictures', 'story', 'objects', 'recall'] as const
 export const listNames = [...resourceNames, 'activities', 'profile', 'activity_preferences'] as const
 export const scheduleNames = ['routines', 'reminders'] as const
@@ -21,7 +22,7 @@ const tool = (name: string, description: string, properties: Record<string, obje
   ({ name, description, parametersJsonSchema: fields(properties, required) })
 
 const scheduleQuery = tool('read_schedule', 'Read actual daily schedule. For exact dates use YYYY-MM-DD. Use next for what to do now.', {
-  day: { ...str, description: 'today, tomorrow, next, or YYYY-MM-DD' },
+  day: { ...str, description: 'today, tomorrow, next, or YYYY-MM-DD. Open Today and read the list when asked what to do today. Use Medication Schedule for tablets.' },
   category: enumeration(scheduleCategories),
 }, ['day'])
 
@@ -34,8 +35,11 @@ const navigation = [
 ]
 
 const patient = [
-  tool('family_memory', 'When someone misses a relative, offer to show their saved photographs without opening the gallery yet. For show her/his photos use recent without inventing a name. Use an English relationship key, or the exact spoken name if explicitly provided.', {
-    mode: enumeration(['offer', 'show']), name: str,
+  tool('read_identity', 'Answer a request for my name using the actual saved patient record.', {}),
+  tool('request_assistance', 'For a patient feeling unwell, offer saved caregiver contact options. Do not claim to call anybody.', {}),
+  tool('suggest_activity', 'Offer a playable activity if the patient is bored or unsure. On agreement use launch_activity.', {}),
+  tool('family_memory', 'When someone misses a relative, offer to show their saved photographs without opening the gallery yet. For show her/his photos use recent without inventing a name. For tell me about them use describe. Use an English relationship key, or the exact spoken name if explicitly provided.', {
+    mode: enumeration(['offer', 'show', 'describe']), name: str,
     relationship: enumeration(['daughter', 'son', 'mother', 'father', 'sister', 'brother', 'spouse', 'granddaughter', 'grandson']), recent: flag,
   }, ['mode']),
   tool('support', 'Respond warmly to a feeling without inventing facts or providing medical advice.', {
@@ -43,20 +47,23 @@ const patient = [
   }, ['feeling']),
   ...navigation,
   scheduleQuery,
-  tool('open_page', 'Open a patient section. Use home to stop or leave an activity.', { page: enumeration(patientPages) }, ['page']),
+  tool('open_page', 'Open a patient section. Use home to stop or leave an activity. ' + moduleHints('patient'), { page: enumeration(patientPages) }, ['page']),
   tool('launch_activity', 'Start a playable activity. For a generic request leave activity omitted.', { activity: enumeration(activityIds) }),
   tool('launch_story', 'Start narration from an available story in the selected language. Set another for a different story.', { another: flag }),
 ]
 
 export const patientIdentityFields = ['name', 'age', 'city', 'dateOfBirth', 'phone', 'email', 'address', 'emergencyContacts'] as const
 const caregiver = [
+  tool('open_profile_editor', 'Open the assigned patient profile editor and focus photograph, contacts, or details.', { section: enumeration(['photo', 'contacts', 'details']) }, ['section']),
+  tool('update_emergency_phone', 'Change a saved emergency contact phone. Omit missing fields to ask for them. Never invent a phone number.', { name: str, phone: str }, []),
+  tool('activity_progress', 'Read today’s or a specific date’s recorded patient activity. Open progress if requested.', { day: str, open: flag }, ['day']),
   tool('open_photo_editor', 'Open the file and camera controls for an exact named family member or album photo. Leave target blank to open a new album photo or the just-added family member.', {
     resource: enumeration(['family', 'photos']), target: str,
   }, ['resource']),
   ...navigation,
   tool('sign_out', 'Sign out when explicitly requested.', {}),
   scheduleQuery,
-  tool('open_page', 'Open a caregiver section.', { page: enumeration(caregiverPages) }, ['page']),
+  tool('open_page', 'Open a caregiver section. ' + moduleHints('caregiver'), { page: enumeration(caregiverPages) }, ['page']),
   tool('list_records', 'Read the actual assigned patient records. Use UI results for details.', { resource: enumeration(listNames), search: str }, ['resource']),
   tool('schedule_change', 'Create a routine/reminder or edit an exact saved title or one unique date and period. For a time stated as nine when editing a morning entry, use 09:00. For missing time or recurrence call with partial data so it can be completed next turn. For a correction use the prior draft/change when possible. Never guess a clock time or AM/PM, omit time if ambiguous. Use 24-hour HH:MM. An explicit date means once.', {
     resource: enumeration(scheduleNames), operation: enumeration(['create', 'update', 'correct']),
@@ -76,7 +83,7 @@ const caregiver = [
       minutes: { type: 'integer' }, illustration: flag, enabled: flag,
     }),
   }, ['resource', 'fields']),
-  tool('delete_record', 'Propose deleting a record by exact saved name, title or caption. The UI requires explicit confirmation.', {
+  tool('delete_record', 'Propose deleting a record by exact saved name/title/caption. For that photo, omit the target when a photo is selected. The UI requires explicit confirmation.', {
     resource: enumeration(resourceNames), target: str,
   }, ['resource', 'target']),
   tool('set_profile', 'Propose changes to supported patient preferences. Only include explicitly requested settings.', {

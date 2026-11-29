@@ -144,3 +144,12 @@ test('language can change without approving or discarding a pending edit', async
   assert.equal(result.result.navigationEvent?.target, 'Tamil')
   assert.equal(result.result.pendingConfirmation?.id, 'pending')
 })
+
+test('editor navigation permits only assigned-workspace route shapes', () => {
+  const id = '20000000-0000-4000-8000-000000000001'
+  assert.equal(agentDestination('caregiver', { kind: 'profileEditor', target: 'photo' }, id), '/caregiver/profile?patient=' + id + '&edit=photo')
+  assert.equal(agentDestination('caregiver', { kind: 'scheduleEditor', target: 'reminders:' + id }, id), '/caregiver/reminders?patient=' + id + '&edit=' + id)
+  assert.equal(agentDestination('patient', { kind: 'profileEditor', target: 'photo' }, id), undefined)
+  assert.equal(agentDestination('caregiver', { kind: 'page', target: 'constructor' }), undefined)
+  assert.equal(agentDestination('caregiver', { kind: 'scheduleEditor', target: 'reminders:../outside' }, id), undefined)
+})

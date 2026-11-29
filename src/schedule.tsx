@@ -108,7 +108,8 @@ function recurrenceLabel(recurrence: Recurrence) {
   return 'Daily'
 }
 
-function ScheduleManager({ entries, kind, timeZone, onChange, connected }: {
+function ScheduleManager({ entries, kind, timeZone, onChange, connected, requestedEdit }: {
+  requestedEdit?: string;
   entries: ScheduleEntry[]
   kind: ScheduleKind
   timeZone: string
@@ -116,7 +117,10 @@ function ScheduleManager({ entries, kind, timeZone, onChange, connected }: {
   onChange: (entries: ScheduleEntry[]) => Promise<boolean>
 }) {
   const { t: tr } = useLanguage()
-  const [editor, setEditor] = useState<{ entry?: ScheduleEntry } | null>(null)
+  const [editor, setEditor] = useState<{ entry?: ScheduleEntry } | null>(() => {
+    const entry = requestedEdit && entries.find(item => item.id === requestedEdit)
+    return entry ? { entry } : null
+  })
   const [removal, setRemoval] = useState<ScheduleEntry | null>(null)
   const [filter, setFilter] = useState('all')
   const [status, setStatus] = useState('')
@@ -201,7 +205,7 @@ export function CaregiverSchedule({ kind, patients, schedules, onChange, connect
           {patients.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
       </div></div>
-      <ScheduleManager connected={connected} key={`${patient.id}-${kind}`} entries={(schedules[patient.id] ?? emptySchedule)[kind]}
+      <ScheduleManager connected={connected} key={`${patient.id}-${kind}-${params.get('edit') ?? ''}`} requestedEdit={params.get('edit') ?? undefined} entries={(schedules[patient.id] ?? emptySchedule)[kind]}
         kind={kind} timeZone={scheduleTimezone(patient)} onChange={entries => onChange(patient.id, kind, entries)} />
     </> : <Card><p>There are no assigned patients to show.</p></Card>}
   </>

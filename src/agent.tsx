@@ -15,7 +15,7 @@ type Status = 'Ready' | 'Listening' | 'Thinking' | 'Acting' | 'Needs clarificati
 type Result = {
   replyText: string
   interactionState: string
-  outcomes: { tool: string; status: string; message: string; rows?: string[]; changed?: boolean }[]
+  outcomes: { tool: string; status: string; message: string; rows?: string[]; changed?: boolean; contacts?: { name: string; phone: string }[] }[]
   navigationEvent?: { kind: string; target: string }
   pendingConfirmation?: { id: string; summary: string }
   audio?: AudioData | null
@@ -29,12 +29,19 @@ export function CaregiverAgent({ patients, refresh, expire, signOut }: {
   patients: DemoPatient[]; refresh: (id: string) => void; expire: () => void; signOut: () => Promise<boolean>
 }) {
   const [selected, setSelected] = useState('')
-  const patient = patients.find(item => item.id === selected) ?? patients.find(item => item.id === '20000000-0000-4000-8000-000000000001') ?? patients[0]
+  const location = useLocation()
+  const pagePatient = new URLSearchParams(location.search).get('patient')
+  const navigate = useNavigate()
+  const patient = patients.find(item => item.id === (pagePatient || selected)) ?? patients.find(item => item.id === '20000000-0000-4000-8000-000000000001') ?? patients[0]
   const { language, t } = useLanguage()
   if (!patient) return null
   return <AgentPanel key={patient.id} role="caregiver" patient={patient} language={language} refresh={refresh} expire={expire} signOut={signOut} changeLanguage={saveLanguage}>
     {patients.length > 1 && <label>Patient
-      <select value={patient.id} onChange={event => setSelected(event.target.value)}>
+      <select value={patient.id} onChange={event => {
+        const next = event.target.value
+        setSelected(next)
+        if (pagePatient) navigate(location.pathname + '?' + new URLSearchParams({ patient: next }))
+      }}>
         {patients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     </label>}
@@ -67,6 +74,8 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
   const [guidance, setGuidance] = useState(false)
   const continuousRef = useRef(false)
   const resumeTimer = useRef<number | undefined>(undefined)
+  const arrival = useRef<{ audio?: AudioData | null; status: Status } | undefined>(undefined)
+  const dirtyForms = useRef(new WeakSet<HTMLFormElement>())
   const previousPath = useRef<string | undefined>(undefined)
   const lastPath = useRef<string | undefined>(undefined)
   const operation = useRef<AbortController | null>(null)
@@ -79,6 +88,8 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
   const patientRole = role === 'patient'
   const offHome = patientRole && location.pathname.replace(/\/+$/, '') !== '/patient'
   const { t: label } = useLanguage()
+  const photo = location.pathname === '/caregiver/family' ? new URLSearchParams(location.search).get('photo') : null
+  const selectedPhoto = photo?.match(/^photos:([a-f0-9-]{36})$/)?.[1]
   const active = ['Listening', 'Thinking', 'Acting', 'Speaking'].includes(status)
 
   useEffect(() => {
@@ -97,16 +108,63 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
   }, [path])
 
   useEffect(() => {
+    function track(event: Event) {
+      if (!(event.target instanceof HTMLElement)) return
+      const form = event.target.closest('form')
+      if (form && !form.classList.contains('agent-input')) dirtyForms.current.add(form)
+    }
+    document.addEventListener('input', track)
+    return () => document.removeEventListener('input', track)
+  }, [])
+
+  useEffect(() => {
+    const keepListening = continuousRef.current && !location.state?.agentLaunch
     clearLocal()
-    setContinuous(false)
-    if (lastPath.current !== location.pathname) {
+    continuousRef.current = keepListening
+    setContinuous(keepListening)
+    const currentPath = location.pathname + location.search
+    if (lastPath.current !== currentPath) {
       previousPath.current = lastPath.current
       const moved = lastPath.current !== undefined
-      lastPath.current = location.pathname
-      if (moved && guidance && !location.state?.agentLaunch) speakGuidance(language, 'module')
+      lastPath.current = currentPath
+      if (moved && guidance && !keepListening && !arrival.current && !location.state?.agentLaunch) speakGuidance(language, 'module')
     }
     setStatus(previous => ['Listening', 'Thinking', 'Acting', 'Speaking'].includes(previous) ? 'Ready' : previous)
+    const response = arrival.current
+    arrival.current = undefined
+    if (response) playResponse(response.audio, response.status)
+    else if (keepListening) resumeTimer.current = window.setTimeout(() => void listen(true), 800)
   }, [location.key])
+
+  function playResponse(audio: AudioData | null | undefined, next: Status) {
+    function resume() {
+      setStatus(next)
+      if (continuousRef.current) resumeTimer.current = window.setTimeout(() => void listen(true), 650)
+    }
+    if (audio) void playback.play(audio, () => setStatus('Speaking'), resume, () => {
+      setStatus(next)
+      setAudioNotice('Audio could not play. The reply is shown below.')
+    })
+    else resume()
+  }
+
+  function mayLeave() {
+    const changed = Array.from(document.forms).some(form => dirtyForms.current.has(form))
+    return !changed || window.confirm('Leave this page and discard unsaved form changes?')
+  }
+
+  function open(destination: string, data: Result, next: Status, launch = false) {
+    if (destination === location.pathname + location.search) {
+      playResponse(data.audio, next)
+      return
+    }
+    if (!mayLeave()) {
+      setAudioNotice('Stayed on this page. Your form is still open.')
+      return
+    }
+    arrival.current = launch ? undefined : { audio: data.audio, status: next }
+    navigate(destination, { state: launch ? { agentLaunch: true } : undefined })
+  }
 
   function clearLocal() {
     continuousRef.current = false
@@ -154,6 +212,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       }
       if (event?.kind === 'interface' && event.target === 'logout' && signOut) {
         setContinuous(false)
+        if (!mayLeave()) return
         if (await signOut()) {
           speakGuidance(language, 'signedOut')
           navigate('/caregiver/login', { replace: true })
@@ -161,21 +220,13 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
         return
       }
       if (event?.kind === 'interface' && event.target === 'back') {
-        navigate(previousPath.current ?? (patientRole ? '/patient' : '/caregiver'))
+        open(previousPath.current ?? (patientRole ? '/patient' : '/caregiver'), data, next)
         return
       }
       const destination = agentDestination(role, event, patient.id)
       if (destination) {
-        navigate(destination, { state: event?.kind === 'activity' || event?.kind === 'story' ? { agentLaunch: true } : undefined })
-      } else if (data.audio) {
-        await playback.play(data.audio, () => setStatus('Speaking'), () => {
-          setStatus(next)
-          if (continuousRef.current) resumeTimer.current = window.setTimeout(() => void listen(true), 650)
-        }, () => {
-          setStatus(next)
-          setAudioNotice('Audio could not play. The reply is shown below.')
-        })
-      }
+        open(destination, data, next, event?.kind === 'activity' || event?.kind === 'story')
+      } else if (data.audio) playResponse(data.audio, next)
     } catch (failure) {
       if (controller.signal.aborted) return
       if (failure instanceof RequestError && failure.status === 401) expire()
@@ -199,7 +250,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
     operation.current = controller
     setAudioNotice('')
     setStatus(confirmation ? 'Acting' : 'Thinking')
-    const body = confirmation ? { id: confirmation } : { utterance: input, language }
+    const body = confirmation ? { id: confirmation } : { utterance: input, language, selectedPhoto }
     setInput('')
     void submit(signal => request<Result>(path + (confirmation ? '/confirm' : '/turn'), { method: 'POST', body }, signal), controller, !!confirmation)
   }
@@ -219,7 +270,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       return
     }
     setStatus('Thinking')
-    void submit(signal => sendRecording<Result>(`${path}/voice?language=${encodeURIComponent(language)}`, clip, signal), controller)
+    void submit(signal => sendRecording<Result>(`${path}/voice?` + new URLSearchParams({ language, ...(selectedPhoto ? { selectedPhoto } : {}) }), clip, signal), controller)
   }
 
   async function listen(automatic = continuous) {
@@ -282,8 +333,10 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       </form>
       {result && <div aria-live="polite" className="agent-results">
         <p>{result.replyText}</p>
-        {(result.outcomes.length > 1 || result.outcomes.some(outcome => outcome.rows?.length)) && <ul>{result.outcomes.map((outcome, index) => <li key={index}>
+        {(result.outcomes.length > 1 || result.outcomes.some(outcome => outcome.rows?.length || outcome.contacts?.length)) && <ul>{result.outcomes.map((outcome, index) => <li key={index}>
           {(result.outcomes.length > 1 || outcome.message !== result.replyText) && <strong>{outcome.message}</strong>}
+          {outcome.contacts?.filter(item => /^\+?\d{7,15}$/.test(item.phone)).map(item =>
+            <a key={item.phone} className="button button-secondary" href={`tel:${item.phone}`}>{item.name}: {item.phone}</a>)}
           {outcome.rows?.length ? <ul>{outcome.rows.map((row, index) => <li key={index}>{row}</li>)}</ul> : null}
         </li>)}</ul>}
       </div>}
