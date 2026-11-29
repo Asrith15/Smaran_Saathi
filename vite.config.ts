@@ -16,5 +16,10 @@ export default defineConfig(({ mode }) => {
       },
     },
   }
-  return { plugins: [tailwindcss()], server: { proxy }, preview: { proxy } }
+  return {
+    plugins: [tailwindcss()],
+    css: { postcss: {} },
+    server: { proxy },
+    preview: { proxy },
+  }
 })
