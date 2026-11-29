@@ -1,3 +1,4 @@
+import { demoScheduleText } from '../server/patient-module-copy'
 import { useLanguage } from './i18n'
 import { ConnectedRoutines, ConnectedSchedule } from './live-schedule'
 import { usePatientLanguage } from './patient-language'
@@ -212,32 +213,35 @@ export function CaregiverSchedule({ kind, patients, schedules, onChange, connect
 }
 
 export function PatientToday({ schedule, timeZone, patientId, gentle = false }: { schedule: PatientSchedule; timeZone: string; patientId?: string; gentle?: boolean }) {
-  const { t } = usePatientLanguage()
+  const { t, locale, language } = usePatientLanguage()
   const now = new Date()
   const clock = new Intl.DateTimeFormat('en-GB', {
     timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(now)
   const today = todayIn(timeZone, now)
+  const dateLabel = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(now)
+  const localTime = (time: string) => formatTime(time, locale)
+  const title = (entry: ScheduleEntry) => patientId ? demoScheduleText(entry.id, language, entry.title) : t(entry.title)
   const routines = schedule.routines.filter(entry => occursToday(entry, today)).sort((a, b) => a.time.localeCompare(b.time))
   const currentRoutine = routines.filter(entry => entry.time <= clock).at(-1)
   const nextRoutine = routines.find(entry => entry.time > clock)
   const routinePreview = [
-    currentRoutine && `Current activity: ${currentRoutine.title}, ${formatTime(currentRoutine.time)}.`,
-    nextRoutine && `Next activity: ${nextRoutine.title}, ${formatTime(nextRoutine.time)}.`,
-  ].filter(Boolean).join(' ') || 'There are no activities planned for today.'
+    currentRoutine && `${t('Current activity')}: ${title(currentRoutine)}, ${localTime(currentRoutine.time)}.`,
+    nextRoutine && `${t('Next activity')}: ${title(nextRoutine)}, ${localTime(nextRoutine.time)}.`,
+  ].filter(Boolean).join(' ') || t('No routines are scheduled today.')
   const reminders = schedule.reminders.filter(entry => entry.visual && occursToday(entry, today)).sort((a, b) => a.time.localeCompare(b.time))
   const [current, setCurrent] = useState<ScheduleEntry | null>(null)
   const [feedback, setFeedback] = useState('')
   const [repeat, setRepeat] = useState(0)
-  const message = current?.description || 'Here is your reminder.'
+  const message = t(current?.description || 'Here is your reminder.')
 
   return <main className="container patient-family patient-today">
     <Brand />
-    <PageHeader title={t('Today')} description={`${today.weekday} · ${timeZone}`} />
+    <PageHeader title={t('Today')} description={dateLabel} />
     <Card className="panel patient-voice-stack">
       <h2>{t('My schedule')}</h2>
-      {currentRoutine && <p><strong>{t('Current activity')}</strong> · {currentRoutine.title} · {formatTime(currentRoutine.time)}</p>}
-      {nextRoutine && <p><strong>{t('Next activity')}</strong> · {nextRoutine.title} · {formatTime(nextRoutine.time)}</p>}
+      {currentRoutine && <p><strong>{t('Current activity')}</strong> · {title(currentRoutine)} · {localTime(currentRoutine.time)}</p>}
+      {nextRoutine && <p><strong>{t('Next activity')}</strong> · {title(nextRoutine)} · {localTime(nextRoutine.time)}</p>}
       {!currentRoutine && !nextRoutine && <p>{t('No routines are scheduled today.')}</p>}
       {!patientId && <VoicePreview label="Hear my schedule" text={routinePreview} />}
     </Card>
@@ -245,28 +249,28 @@ export function PatientToday({ schedule, timeZone, patientId, gentle = false }: 
       <h2>{t('Reminder preview')}</h2>
       <p>{t('Choose a reminder to try it. This demo sends no alerts.')}</p>
       {current ? <>
-        <h3>{current.title}</h3>
-        <p role="status"><Badge>{t('Voice demo')}</Badge> <span key={repeat} lang="en">{message}</span></p>
+        <h3>{title(current)}</h3>
+        <p role="status"><Badge>{t('Voice demo')}</Badge> <span key={repeat}>{message}</span></p>
         <div className="action-row">
           <button className="button" type="button" onClick={() => { setCurrent(null); setFeedback('All set.'); setRepeat(0) }}>{t('Done')}</button>
-          <button className="button button-secondary" type="button" onClick={() => { setCurrent(null); setFeedback('Of course. You can open this reminder again whenever you like.'); setRepeat(0) }}>{t('Remind me later')}</button>
+          <button className="button button-secondary" type="button" onClick={() => { setCurrent(null); setFeedback('You can open this reminder again whenever you like.'); setRepeat(0) }}>{t('Remind me later')}</button>
           <button className="button button-secondary" type="button" onClick={() => { setRepeat(value => value + 1) }}>{t('Repeat')}</button>
         </div>
       </> : reminders.length ? <div className="action-row">
         {reminders.map(entry => <button className="button button-secondary" key={entry.id} type="button" onClick={() => {
           setCurrent(entry)
           setFeedback('')
-        }}>{entry.title}</button>)}
-      </div> : <p>There are no visual reminders for today.</p>}
-      <p role="status" className="reminder-feedback">{feedback && <span>{feedback}</span>}</p>
+        }}>{title(entry)}</button>)}
+      </div> : <p>{t('No reminders today.')}</p>}
+      <p role="status" className="reminder-feedback">{feedback && <span>{t(feedback)}</span>}</p>
     </Card>}
     <section aria-labelledby="today-schedule">
       <h2 id="today-schedule">{t('Routine progress')}</h2>
       {patientId ? <ConnectedRoutines patientId={patientId} /> : routines.length ? <ul className="today-grid">
         {routines.map(entry => <li key={entry.id} className="card today-card">
-          <time dateTime={entry.time}>{formatTime(entry.time)}</time>
-          <h3>{entry.title}</h3>
-          {entry.description && <p>{entry.description}</p>}
+          <time dateTime={entry.time}>{localTime(entry.time)}</time>
+          <h3>{title(entry)}</h3>
+          {entry.description && <p>{t(entry.description)}</p>}
         </li>)}
       </ul> : <Card><p>{t('No routines are scheduled today.')}</p></Card>}
     </section>

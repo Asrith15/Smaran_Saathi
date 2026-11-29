@@ -1,3 +1,4 @@
+import { demoStoryEdition } from '../demo-story-editions.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import test from 'node:test'
@@ -128,6 +129,7 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const storyId = '60000000-0000-4000-8000-000000000001'
   const sourceText = 'ஒரு மல்லிகைப் பூ மலர்ந்தது.'
   let storyLanguage = 'Tamil'
+  let localizedStory = false
   t.mock.method(database, 'query', async (_sql, params) => {
     if (activeSchedule) {
       assert.equal(params[0], 'fixture-patient')
@@ -162,7 +164,7 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
       assert.deepEqual(params, ['fixture-patient', storyId])
       assert.match(_sql, /s\.enabled/)
       assert.match(_sql, /disabled_story_ids/)
-      return { rows: allowedStory ? [{ content: sourceText, language: storyLanguage }] : [] }
+      return { rows: allowedStory ? [{ content: sourceText, language: storyLanguage, sample: true, title: 'மல்லிகை மலர்ந்த காலை' }] : [] }
     }
     assert.deepEqual(params, ['objects', 'fixture-patient'])
     return { rowCount: allowedActivity ? 1 : 0 }
@@ -202,8 +204,8 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     }
     assert.equal(path, '/text-to-speech')
     assert.equal(body.model, 'bulbul:v4-flash')
-    assert.equal(body.language_code, 'ta-IN')
-    assert.equal(body.speaker, 'gokul_ta_narration')
+    assert.equal(body.language_code, localizedStory ? 'en-IN' : 'ta-IN')
+    assert.equal(body.speaker, localizedStory ? 'simran_en_conversation' : 'gokul_ta_narration')
     if (speechProviderStatus) return Response.json({ private: 'provider error' }, { status: speechProviderStatus })
     if (body.output_audio_codec === 'mp3') {
       if (activeSchedule) {
@@ -214,7 +216,8 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
       }
       assert.equal(body.text, activeFamily
         ? photo ? 'படக் குறிப்பு: A garden' : 'பெயர்: Kavitha\nஉறவு: Daughter'
-        : storyLanguage === 'Tamil' ? sourceText : storyLanguageNotice.Tamil)
+        : localizedStory ? storySections(demoStoryEdition(storyId, 'மல்லிகை மலர்ந்த காலை', 'English')!.content)[0]
+          : storyLanguage === 'Tamil' ? sourceText : storyLanguageNotice.Tamil)
       const mp3 = Buffer.alloc(128)
       mp3.write('ID3')
       return Response.json({ audios: [mp3.toString('base64')] })
@@ -320,6 +323,14 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const heard = (await (await narration()).json()).data
   assert.equal(heard.audio.mimeType, 'audio/mpeg')
   assert.equal(heard.unavailable, false)
+  localizedStory = true
+  const regionalAudio = await realFetch(`${url}/story-narration`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ storyId, section: 0, language: 'English', pace: 'gentle', edition: 'localized' }),
+  })
+  assert.equal(regionalAudio.status, 200)
+  assert.equal((await regionalAudio.json()).data.unavailable, false)
+  localizedStory = false
   storyLanguage = 'English'
   const fallback = (await (await narration()).json()).data
   assert.equal(fallback.unavailable, true)
@@ -457,4 +468,28 @@ test('patient routes reject other roles and unassigned caregivers before reading
     assert.deepEqual(await response.json(), { error: { message: 'Patient not found.' } })
     assert.equal(query.mock.callCount() - before, 2)
   }
+})
+
+test('patient module copy and bundled story editions support all seven selections without rewriting custom records', async () => {
+  const { demoScheduleText, patientModuleText } = await import('../patient-module-copy.ts')
+  const moduleKeys = ['Reminder preview', 'Daughter', 'Choose two cards and look for matching pictures.', 'Story player']
+  for (const language of Object.keys(voices)) {
+    for (const key of moduleKeys) {
+      const translated = patientModuleText(language, key)
+      assert(translated, language + ': ' + key)
+      if (language !== 'English') assert.notEqual(translated, key)
+    }
+    for (const [id, title, original] of [
+      ['jasmine', 'மல்லிகை மலர்ந்த காலை', 'Tamil'],
+      ['paper-boats', 'Two Paper Boats', 'English'],
+      ['lantern', 'The Lantern by the Courtyard', 'English'],
+    ]) {
+      const edition = demoStoryEdition(id, title, language)
+      if (language === original) assert.equal(edition, undefined)
+      else assert(edition && edition.title !== title && edition.content.length > 50)
+    }
+  }
+  assert.equal(demoScheduleText('custom-id', 'Hindi', 'Breakfast'), 'Breakfast')
+  assert.equal(demoScheduleText('40000000-0000-4000-8000-000000000003', 'Hindi', 'Breakfast'), 'नाश्ता')
+  assert.equal(demoStoryEdition('custom-id', 'Two Paper Boats', 'Hindi'), undefined)
 })

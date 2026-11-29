@@ -11,7 +11,7 @@ import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
 
-function Photo({ file, stored }: { file: File | null; stored?: string }) {
+function Photo({ file, stored, t = text => text }: { file: File | null; stored?: string; t?: (text: string) => string }) {
   const [src, setSrc] = useState('')
   useEffect(() => {
     if (!file) return
@@ -21,20 +21,20 @@ function Photo({ file, stored }: { file: File | null; stored?: string }) {
   }, [file])
 
   return <div className="family-photo">
-    {(file ? src : stored) ? <img src={file ? src : stored} alt="Caregiver-provided photo" /> : <span>Photo unavailable</span>}
+    {(file ? src : stored) ? <img src={file ? src : stored} alt={t('Caregiver-provided photo')} /> : <span>{t('Photo unavailable')}</span>}
   </div>
 }
 
-function MemberInfo({ member, simple = false }: { member: FamilyMember; simple?: boolean }) {
+function MemberInfo({ member, simple = false, t = text => text }: { member: FamilyMember; simple?: boolean; t?: (text: string) => string }) {
   const details = <dl className="family-details">
-    <div><dt>Preferred name</dt><dd>{member.preferredName || 'Not provided'}</dd></div>
-    <div><dt>Description</dt><dd>{member.description || 'Not provided'}</dd></div>
-    <div><dt>Details and topics</dt><dd>{member.details || 'Not provided'}</dd></div>
+    <div><dt>{t('Preferred name')}</dt><dd>{member.preferredName || t('Not provided')}</dd></div>
+    <div><dt>{t('Description')}</dt><dd>{member.description || t('Not provided')}</dd></div>
+    <div><dt>{t('Details and topics')}</dt><dd>{member.details || t('Not provided')}</dd></div>
   </dl>
   return <div className="family-card-content">
     <h3>{member.name}</h3>
-    <p>{member.relationship || 'Relationship not provided'}</p>
-    {simple ? <details><summary>More about {member.name}</summary>{details}</details> : details}
+    <p>{member.relationship ? t(member.relationship) : simple ? t('Not provided') : 'Relationship not provided'}</p>
+    {simple ? <details><summary>{t('More details')} · {member.name}</summary>{details}</details> : details}
   </div>
 }
 
@@ -272,12 +272,13 @@ export function CaregiverFamily({ patients, families, onChange, connected }: {
 }
 
 export function PatientFamily({ family, patientId, gentle = false }: { family: FamilyCollection; patientId?: string; gentle?: boolean }) {
-  const { t: tr } = useLanguage()
   const { t } = usePatientLanguage()
   const [params] = useSearchParams()
   const person = family.members.find(member => member.id === params.get('person'))
   const members = person ? [person] : family.members
   const photos = person ? family.photos.filter(photo => photo.familyMemberId === person.id) : family.photos
+  const photoText = (photo: AlbumPhoto, value: string) =>
+    photo.id === '31000000-0000-4000-8000-000000000001' ? t(value) : value
   const available = usePatientVoice(patientId)
   const [selected, setSelected] = useState<FamilyVoiceSelection>()
   function voice(entry: FamilyVoiceSelection, name: string) {
@@ -292,25 +293,25 @@ export function PatientFamily({ family, patientId, gentle = false }: { family: F
     <PageHeader title={t('My family')} description={t('Your family members and their photos.')} />
     {person && <ButtonLink to="/patient/family" secondary>{t('My family')}</ButtonLink>}
     {members.length ? <ul className="family-grid">{members.map(member => <li className="card family-card" key={member.id}>
-      <Photo file={member.photo} stored={member.imageUrl} />
-      <MemberInfo member={member} simple />
+      <Photo file={member.photo} stored={member.imageUrl} t={t} />
+      <MemberInfo member={member} simple t={t} />
       <div className="family-card-content patient-voice-stack">
         {available ? voice({ type: 'member', id: member.id }, member.name) : available === false && <>
-          <VoicePreview label="Hear family details" text={[member.name, member.relationship, member.preferredName, member.description, member.details].filter(Boolean).join(' · ')} />
-          <VoiceAnswer label="Ask about this person" response={() => [member.name, member.relationship, member.details || member.description || 'No other details are available.'].filter(Boolean).join(' · ')} />
+          <VoicePreview label="Hear family details" text={[member.name, t(member.relationship), member.preferredName, member.description, member.details].filter(Boolean).join(' · ')} />
+          <VoiceAnswer label="Ask about this person" response={() => [member.name, t(member.relationship), member.details || member.description || t('Not provided')].filter(Boolean).join(' · ')} />
         </>}
       </div>
-    </li>)}</ul> : <Card><p>There are no family members to show.</p></Card>}
-    {photos.length > 0 && <section className="family-section" aria-label={tr("Photo albums")}>
+    </li>)}</ul> : <Card><p>{t('No family members to show.')}</p></Card>}
+    {photos.length > 0 && <section className="family-section" aria-label={t('Photo albums')}>
       <h2>{t('Photo albums')}</h2>
       <ul className="family-grid">{photos.map(photo => <li className="card family-card" key={photo.id}>
-        <Photo file={photo.photo} stored={photo.imageUrl} />
+        <Photo file={photo.photo} stored={photo.imageUrl} t={t} />
         <div className="family-card-content patient-voice-stack">
-          <h3>{photo.caption || 'Caption not provided'}</h3>
-          {photo.details && <p>{photo.details}</p>}
-          {available ? voice({ type: 'photo', id: photo.id }, photo.caption || 'photo') : available === false && <>
-            <VoicePreview label="Hear photo details" text={[photo.caption, photo.details].filter(Boolean).join(' · ') || 'Photo details are unavailable.'} />
-            <VoiceAnswer label="Ask about this photo" response={() => photo.details || photo.caption || 'Photo details are unavailable.'} />
+          <h3>{photoText(photo, photo.caption) || t('Not provided')}</h3>
+          {photo.details && <p>{photoText(photo, photo.details)}</p>}
+          {available ? voice({ type: 'photo', id: photo.id }, photoText(photo, photo.caption) || t('Photo albums')) : available === false && <>
+            <VoicePreview label="Hear photo details" text={[photoText(photo, photo.caption), photoText(photo, photo.details)].filter(Boolean).join(' · ') || t('Not provided')} />
+            <VoiceAnswer label="Ask about this photo" response={() => photoText(photo, photo.details || photo.caption) || t('Not provided')} />
           </>}
         </div>
       </li>)}</ul>

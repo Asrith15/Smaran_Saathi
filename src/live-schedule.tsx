@@ -1,3 +1,4 @@
+import { demoScheduleText } from '../server/patient-module-copy'
 import { schedulePhrases } from '../server/schedule-phrases'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { request, RequestError } from './api-data'
@@ -20,7 +21,7 @@ type RoutineItem = { id: string; title: string; description: string; time: strin
 type RoutineList = { date: string; items: RoutineItem[] }
 
 export function ConnectedRoutines({ patientId }: { patientId: string }) {
-  const { t } = usePatientLanguage()
+  const { t, locale, language } = usePatientLanguage()
   const [list, setList] = useState<RoutineList>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -71,9 +72,9 @@ export function ConnectedRoutines({ patientId }: { patientId: string }) {
   if (!list.items.length) return <Card><p>{t('No routines are scheduled today.')}</p></Card>
   return <ul className="today-grid">
     {list.items.map(item => <li key={item.id} className="card today-card">
-      <time dateTime={item.time}>{formatTime(item.time)}</time>
-      <h3>{item.title}</h3>
-      {item.description && <p>{item.description}</p>}
+      <time dateTime={item.time}>{formatTime(item.time, locale)}</time>
+      <h3>{demoScheduleText(item.id, language, item.title)}</h3>
+      {item.description && <p>{demoScheduleText(item.id, language, item.description)}</p>}
       {item.state === 'done'
         ? <Badge>{t('Done')}</Badge>
         : <button className="button button-secondary" type="button" disabled={!!saving}
@@ -83,7 +84,7 @@ export function ConnectedRoutines({ patientId }: { patientId: string }) {
 }
 
 export function ConnectedSchedule({ patientId, gentle }: { patientId: string; gentle: boolean }) {
-  const { language, t } = usePatientLanguage()
+  const { language, t, locale } = usePatientLanguage()
   const examples = schedulePhrases[language]
   const available = usePatientVoice(patientId)
   const [list, setList] = useState<ReminderList>()
@@ -252,7 +253,7 @@ export function ConnectedSchedule({ patientId, gentle }: { patientId: string; ge
       if (controller.signal.aborted) return
       updateItem(active, result.state)
       lastAudio.current = undefined
-      setNotice(t(result.state === 'done' ? 'All set.' : 'You can reopen it under Later. This app will not send an alert.'))
+      setNotice(result.state === 'done' ? 'All set.' : 'You can open this reminder again whenever you like.')
       setPhase('Ready')
     } catch (error) {
       if (!controller.signal.aborted) report(error)
@@ -291,9 +292,9 @@ export function ConnectedSchedule({ patientId, gentle }: { patientId: string; ge
     return <section className="patient-voice-stack" aria-label={label}>
       <h3>{label}</h3>
       <div className="action-row">{matches.map(item => state === 'done'
-        ? <span key={item.id}>{item.title} · {t('Done')}</span>
+        ? <span key={item.id}>{demoScheduleText(item.id, language, item.title)} · {t('Done')}</span>
         : <button className="button button-secondary" key={item.id} type="button" disabled={loading} onClick={() => open(item)}>
-          {item.title} · {formatTime(item.time)}{state === 'open' && item.due ? ` · ${t('Reminder due')}` : ''}
+          {demoScheduleText(item.id, language, item.title)} · {formatTime(item.time, locale)}{state === 'open' && item.due ? ` · ${t('Reminder due')}` : ''}
         </button>)}</div>
     </section>
   }
@@ -301,7 +302,7 @@ export function ConnectedSchedule({ patientId, gentle }: { patientId: string; ge
   return <>
     {available && <Card className="panel patient-voice-stack voice-activity">
       <h2>{t('Schedule voice')}</h2>
-      <p>Try “{examples.today[0]}” or “{examples.next[0]},” or use a button. Voice requests are sent to Sarvam for transcription.</p>
+      <p>{t('Voice requests are sent to Sarvam.')} · “{examples.today[0]}” · “{examples.next[0]}”</p>
       <div className="action-row">
         <button className="button" type="button" disabled={!idle || !!active} onClick={() => read('today')}>{t('Hear today’s routine')}</button>
         <button className="button button-secondary" type="button" disabled={!idle || !!active} onClick={() => read('next')}>{t('Hear what’s next')}</button>
@@ -319,13 +320,13 @@ export function ConnectedSchedule({ patientId, gentle }: { patientId: string; ge
     </Card>}
     <Card className="panel reminder-panel patient-voice-stack voice-activity">
       <h2>{t('Reminders')}</h2>
-      <p>{t('Open a reminder here. This app does not send alerts.')}</p>
+      <p>{t('Choose a reminder to try it. This demo sends no alerts.')}</p>
       {loading && <p role="status">{t('Loading reminders')}</p>}
-      {loadError && <><p role="alert">Today’s reminders could not load.</p>
+      {loadError && <><p role="alert">{t('The request could not be completed. Please try again.')}</p>
         <button className="button button-secondary" type="button" onClick={() => void refresh()}>{t('Try again')}</button></>}
       {active ? <>
-        <h3>{active.title}</h3>
-        {active.description && <p>{active.description}</p>}
+        <h3>{demoScheduleText(active.id, language, active.title)}</h3>
+        {active.description && <p>{demoScheduleText(active.id, language, active.description)}</p>}
         {available && active.voice && <p>{active.responseOptions.map(action => examples[action][0]).join(' · ')}</p>}
         <div className="action-row">
           {active.responseOptions.includes('done') && <button className="button" type="button" disabled={!idle} onClick={() => void respond('done')}>{t('Done')}</button>}
@@ -341,7 +342,7 @@ export function ConnectedSchedule({ patientId, gentle }: { patientId: string; ge
               if (reminderAudio.current) void play(reminderAudio.current)
               else read('reminder', active)
             } else {
-              setReply(active.description || active.title)
+              setReply(demoScheduleText(active.id, language, active.description || active.title))
             }
           }}>{t('Repeat')}</button>}
           <button className="button button-secondary" type="button" onClick={() => {
@@ -354,13 +355,13 @@ export function ConnectedSchedule({ patientId, gentle }: { patientId: string; ge
         {group('open', t('Today’s reminders'))}
         {group('later', t('Later'))}
         {group('done', t('Done'))}
-        {list && !items.length && !loading && !loadError && <p>There are no reminders for today.</p>}
+        {list && !items.length && !loading && !loadError && <p>{t('No reminders today.')}</p>}
       </>}
       {(available || !idle) && <p className="voice-state" role="status">{t(phase)}</p>}
       {!idle && <button className="button button-secondary" type="button" onClick={cancel}>
         {t(phase === 'Speaking' ? 'Stop speaking' : 'Cancel')}
       </button>}
-      {notice && <p role={phase === 'Error' ? 'alert' : 'status'}>{notice}</p>}
+      {notice && <p role={phase === 'Error' ? 'alert' : 'status'}>{t(notice) === notice && language !== 'English' && /^[A-Z]/.test(notice) ? t('The request could not be completed. Please try again.') : t(notice)}</p>}
       {reply && <p role="status">{reply}</p>}
     </Card>
   </>

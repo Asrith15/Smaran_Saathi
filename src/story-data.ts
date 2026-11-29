@@ -16,6 +16,7 @@ export type Story = {
   minutes: number
   illustration: boolean
   sample?: boolean
+  localizedEdition?: boolean
   enabled?: boolean
 }
 

@@ -62,7 +62,11 @@ export function occursToday(entry: ScheduleEntry, today: ReturnType<typeof today
   return true
 }
 
-export function formatTime(time: string) {
+export function formatTime(time: string, locale?: string) {
+  if (locale && locale !== 'en-IN') {
+    return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })
+      .format(new Date(`2000-01-01T${time}:00Z`))
+  }
   const [hours, minutes] = time.split(':')
   const hour = Number(hours)
   return `${hour % 12 || 12}:${minutes} ${hour < 12 ? 'AM' : 'PM'}`

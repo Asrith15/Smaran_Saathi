@@ -1,3 +1,4 @@
+import { demoScheduleText } from './patient-module-copy.ts'
 import { Router } from 'express'
 import { ApiError, choice, object, text, uuid } from './api-validation.ts'
 import { database } from './database.ts'
@@ -125,18 +126,18 @@ export const scheduleVoiceText = (language: VoiceLanguage, outcome: 'done' | 'la
   copy[language][{ done: 5, later: 6, unclear: 7 }[outcome]]
 
 export function reminderText(reminder: Reminder, language: VoiceLanguage) {
-  return `${copy[language][4]}: ${reminder.title}.${reminder.description ? ` ${reminder.description}` : ''}`
+  return `${copy[language][4]}: ${demoScheduleText(reminder.id, language, reminder.title)}.${reminder.description ? ` ${demoScheduleText(reminder.id, language, reminder.description)}` : ''}`
 }
 
 export async function routineText(patientId: string, clock: Now, language: VoiceLanguage, intent: 'today' | 'next') {
-  const { rows } = await database.query<{ title: string; time: string }>(`
-    SELECT r.title, to_char(r.scheduled_time, 'HH24:MI') AS time
+  const { rows } = await database.query<{ id: string; title: string; time: string }>(`
+    SELECT r.id, r.title, to_char(r.scheduled_time, 'HH24:MI') AS time
     FROM routines r WHERE r.patient_id=$1 AND ${insideDay}
       AND (NOT $4::boolean OR r.scheduled_time > $5::time)
     ORDER BY r.scheduled_time,r.display_order,r.id LIMIT $6
   `, [patientId, clock.date, clock.weekday, intent === 'next', clock.time, intent === 'next' ? 1 : 11])
   if (!rows.length) return copy[language][2]
   const label = copy[language][intent === 'next' ? 1 : 0]
-  const items = rows.slice(0, 10).map(item => `${item.time}, ${item.title}`).join('. ')
+  const items = rows.slice(0, 10).map(item => `${item.time}, ${demoScheduleText(item.id, language, item.title)}`).join('. ')
   return `${label}: ${items}.${rows.length > 10 ? ` ${copy[language][3]}` : ''}`
 }

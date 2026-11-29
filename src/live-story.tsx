@@ -62,7 +62,7 @@ export function LiveStory({ story, patientId, gentle, onPlay, autoStart }: {
       if (!audio) {
         setPhase('Loading story')
         const result = await request<{ audio: AudioData; unavailable: boolean }>(`${path}/story-narration`, {
-          method: 'POST', body: { storyId: story.id, section: index, language, pace: gentle ? 'gentle' : 'normal' },
+          method: 'POST', body: { storyId: story.id, edition: story.localizedEdition ? 'localized' : undefined, section: index, language, pace: gentle ? 'gentle' : 'normal' },
         }, AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]))
         if (controller.signal.aborted) return
         unavailable = result.unavailable
@@ -138,6 +138,7 @@ export function LiveStory({ story, patientId, gentle, onPlay, autoStart }: {
     setPhase('Discussing')
     try {
       const params = new URLSearchParams({ language, storyId: story.id, section: String(section), pace: slow ? 'slow' : gentle ? 'gentle' : 'normal' })
+      if (story.localizedEdition) params.set('edition', 'localized')
       const result = await sendRecording<{ reply: string; audio: AudioData | null }>(`${path}/turn?${params}`, clip, current.signal)
       if (current.signal.aborted) return
       setReply(result.reply)
@@ -190,7 +191,7 @@ export function LiveStory({ story, patientId, gentle, onPlay, autoStart }: {
       <Badge>{t('Live narration')}</Badge>
       <p className="voice-state" role="status">{t(phase)}</p>
       {mismatch && <p lang={tags[language]}>{storyLanguageNotice[language]}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status">{t(notice) === notice && language !== 'English' && /^[A-Z]/.test(notice) ? t('The request could not be completed. Please try again.') : t(notice)}</p>}
       <div className="action-row">
         {phase === 'Speaking' && <button type="button" className="button" onClick={() => { narration.pause(); setPhase('Paused') }}>{t('Pause')}</button>}
         {!busy && phase !== 'Speaking' && <button type="button" className="button" onClick={() => {
@@ -216,7 +217,7 @@ export function LiveStory({ story, patientId, gentle, onPlay, autoStart }: {
     </div>
     {(canDiscuss || discussing || reply) && <Card className="panel patient-voice-stack">
       <h2>{t('Talk about the story')}</h2>
-      {canDiscuss && <><p>Discussion is optional. Your recording is sent to Sarvam for this reply.</p>
+      {canDiscuss && <><p>{t('Voice requests are sent to Sarvam.')}</p>
         <button type="button" className="button" onClick={() => void discuss()}>{t('Ask about this story')}</button></>}
       {phase === 'Listening' && <button type="button" className="button" onClick={() => void sendDiscussion()}>{t('Stop and send')}</button>}
       {discussing && <button type="button" className="button button-secondary" onClick={() => {

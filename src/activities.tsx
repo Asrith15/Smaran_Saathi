@@ -7,7 +7,7 @@ import { VoiceAnswer, VoicePreview } from './patient-voice'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import {
-  activities, activityCategories, defaultActivitySettings, matchingDeck, recallPrompts,
+  activities, activityCategories, defaultActivitySettings, matchingDeck,
   type ActivityId, type ActivityPlay, type ActivitySettings,
 } from './activity-data'
 import type { DemoPatient } from './demo'
@@ -100,11 +100,11 @@ export function PatientActivities({ settings, catalog }: { settings: ActivitySet
     <PageHeader title={t('Activities')} description={t('Choose something you’d like to try.')} />
     {available.length ? <ul className="activity-grid">{available.map(activity => <li key={activity.id}>
       <Link className={`card activity-link ${activity.tone}`} to={activity.id}>
-        <h2>{activity.name}</h2>
-        <p>{activity.description}</p>
-        {settings.favorites[activity.id] && <Badge tone="sand">Favorite</Badge>}
+        <h2>{t(activity.name)}</h2>
+        <p>{t(activity.description)}</p>
+        {settings.favorites[activity.id] && <Badge tone="sand">{t('Favorite')}</Badge>}
       </Link>
-    </li>)}</ul> : <Card><p>There are no activities to choose from right now.</p></Card>}
+    </li>)}</ul> : <Card><p>{t('Nothing to choose right now.')}</p></Card>}
     <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
   </main>
 }
@@ -125,91 +125,91 @@ function Pictures({ settings, onFinish }: { settings: ActivitySettings; onFinish
     } else if (deck[first][0] === deck[index][0]) {
       setMatched([...matched, first, index])
       setOpen([])
-      setFeedback(`Lovely! You found two ${deck[index][0].toLowerCase()} pictures.`)
+      setFeedback('You found a pair!')
     } else {
       setOpen([first, index])
-      setFeedback(`You turned over ${deck[first][0].toLowerCase()} and ${deck[index][0].toLowerCase()}. Choose another card whenever you’re ready.`)
+      setFeedback('Choose another card when you’re ready.')
     }
   }
 
   return <>
-    <VoicePreview label="Hear the prompt" text="Choose two cards and look for matching pictures. Take your time." />
-    <p>Turn over two cards and look for matching pictures.</p>
-    <div className="picture-board" role="group" aria-label="Picture cards">
+    <VoicePreview label="Hear the prompt" text={t('Choose two cards and look for matching pictures.')} />
+    <p>{t('Choose two cards and look for matching pictures.')}</p>
+    <div className="picture-board" role="group" aria-label={t('Picture cards')}>
       {deck.map(([name, icon], index) => {
         const found = matched.includes(index)
         const shown = found || open.includes(index)
         return <button className={`picture-card${shown ? ' picture-visible' : ''}`} type="button" key={index}
-          aria-label={`Card ${index + 1}: ${shown ? name + (found ? ', paired' : '') : 'face down'}`}
+          aria-label={`${t('Card')} ${index + 1}: ${shown ? t(name) : t('Turn over')}`}
           aria-disabled={found || (open.length !== 2 && shown)} onClick={() => turn(index)}>
           <span aria-hidden="true">{shown ? icon : '✿'}</span>
-          <span aria-hidden="true">{shown ? name : 'Turn over'}</span>
+          <span aria-hidden="true">{t(shown ? name : 'Turn over')}</span>
         </button>
       })}
     </div>
-    <p role="status">{feedback}</p>
+    <p role="status">{t(feedback)}</p>
     {matched.length < deck.length && <VoiceAnswer response={() => {
       const first = deck.findIndex((_, index) => !matched.includes(index))
       const second = deck.findIndex(([name], index) => index !== first && name === deck[first][0])
       setMatched([...matched, first, second])
       setOpen([])
       setFeedback('')
-      return `Lovely! Here are two ${deck[first][0].toLowerCase()} pictures.`
+      return t('You found a pair!')
     }} />}
     {matched.length === deck.length && <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>}
   </>
 }
 
 const storyChoices = [
-  { label: 'Look at the flowers', result: 'They took a moment to look at the flowers and enjoy their colours.' },
-  { label: 'Sit by the window', result: 'They pulled up a chair and enjoyed the light by the window.' },
-  { label: 'Make a cup of tea', result: 'They made a cup of tea and sat somewhere comfortable.' },
+  { label: 'Look at the flowers', result: 'They enjoyed the colours of the flowers.' },
+  { label: 'Sit by the window', result: 'They enjoyed the light by the window.' },
+  { label: 'Make a cup of tea', result: 'They made tea and sat down comfortably.' },
 ]
 
 function Story({ onFinish }: { onFinish: () => void }) {
   const { t } = usePatientLanguage()
   const [ending, setEnding] = useState('')
   return <>
-    <VoicePreview label="Hear the prompt" text="In this little story, someone opened the door on a quiet afternoon. A soft breeze came in. What could they do next?" />
-    <p>What could they do on a quiet afternoon with a soft breeze?</p>
+    <VoicePreview label="Hear the prompt" text={t('What could they do on a quiet afternoon?')} />
+    <p>{t('What could they do on a quiet afternoon?')}</p>
     <VoiceAnswer response={() => {
       const choice = storyChoices.find(item => item.result !== ending) ?? storyChoices[0]
       setEnding(choice.result)
-      return 'Lovely! Let’s see where that choice takes the story.'
+      return t(choice.result)
     }} />
     <div className="activity-choices">
       {storyChoices.map(choice => <button type="button" key={choice.label} className="button button-secondary"
-        aria-pressed={ending === choice.result} onClick={() => setEnding(choice.result)}>{choice.label}</button>)}
+        aria-pressed={ending === choice.result} onClick={() => setEnding(choice.result)}>{t(choice.label)}</button>)}
     </div>
-    <p role="status">{ending && `Lovely! ${ending}`}</p>
+    <p role="status">{ending && t(ending)}</p>
     {ending && <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>}
   </>
 }
 
 const everydayObjects = [
-  { name: 'Cup', symbol: '☕', use: 'A cup can hold water, tea, or another drink.' },
-  { name: 'Umbrella', symbol: '☂️', use: 'An umbrella can give shelter from the rain or shade from the sun.' },
-  { name: 'Basket', symbol: '🧺', use: 'A basket can carry things like fruit or folded clothes.' },
+  { name: 'Cup', symbol: '☕', use: 'A cup can hold a drink.' },
+  { name: 'Umbrella', symbol: '☂️', use: 'An umbrella shelters you from rain or sun.' },
+  { name: 'Basket', symbol: '🧺', use: 'A basket can carry fruit or clothes.' },
 ]
 
 function Objects({ onFinish }: { onFinish: () => void }) {
   const { t } = usePatientLanguage()
   const [selected, setSelected] = useState<typeof everydayObjects[number]>()
   return <>
-    <VoicePreview label="Hear the prompt" text="Would you like to choose an object and explore how people use it?" />
-    <p>Choose an object to see one way people use it.</p>
+    <VoicePreview label="Hear the prompt" text={t('Choose an object to see one way people use it.')} />
+    <p>{t('Choose an object to see one way people use it.')}</p>
     <VoiceAnswer response={() => {
       const object = everydayObjects[(everydayObjects.indexOf(selected ?? everydayObjects[2]) + 1) % everydayObjects.length]
       setSelected(object)
-      return `Let’s look at the ${object.name.toLowerCase()}. ${object.use}`
+      return t(object.use)
     }} />
     <div className="activity-choices">
       {everydayObjects.map(object => <button type="button" className="button button-secondary" key={object.name}
         aria-pressed={selected === object} onClick={() => setSelected(object)}>
-        <span aria-hidden="true">{object.symbol}</span> {object.name}
+        <span aria-hidden="true">{object.symbol}</span> {t(object.name)}
       </button>)}
     </div>
-    <p role="status">{selected?.use}</p>
+    <p role="status">{selected && t(selected.use)}</p>
     {selected && <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>}
   </>
 }
@@ -218,17 +218,18 @@ function Recall({ settings, onFinish }: { settings: ActivitySettings; onFinish: 
   const { t } = usePatientLanguage()
   const topics = [...settings.categories, ...activityCategories.filter(category => !settings.categories.includes(category))]
   const [index, setIndex] = useState(0)
+  const prompt = `${t('Think about a familiar topic.')} ${t(topics[index])}`
   return <>
-    <VoicePreview key={index} label="Hear the prompt" text={recallPrompts[topics[index]]} />
-    <p role="status">{recallPrompts[topics[index]]}</p>
+    <VoicePreview key={index} label="Hear the prompt" text={prompt} />
+    <p role="status">{prompt}</p>
     <VoiceAnswer response={() => {
       setIndex(value => (value + 1) % topics.length)
-      return 'Thank you for taking a moment. We can try another topic whenever you’re ready.'
+      return t('Take your time')
     }} />
-    <p>You can take a moment, choose another topic, or stop here.</p>
+    <p>{t('Take your time')}</p>
     <div className="activity-choices">
       <button type="button" className="button" onClick={onFinish}>{t('Finish activity')}</button>
-      <button type="button" className="button button-secondary" onClick={() => setIndex(value => (value + 1) % topics.length)}>Let’s do another</button>
+      <button type="button" className="button button-secondary" onClick={() => setIndex(value => (value + 1) % topics.length)}>{t('Next prompt')}</button>
       <button type="button" className="button button-secondary" onClick={onFinish}>{t('Skip')}</button>
     </div>
   </>
@@ -273,9 +274,9 @@ function ActivitySession({ activity, settings, onPlay, patientId, gentle, autoSt
 
   return <main className="container patient-family patient-activities">
     <Brand />
-    <PageHeader title={activity.name} description={activity.description} />
+    <PageHeader title={t(activity.name)} description={t(activity.description)} />
     <Card className="panel activity-panel">
-      <h2 ref={panelTitle} tabIndex={-1}>{phase === 'ready' ? 'Ready when you are' : phase === 'finished' ? 'Thank you for playing' : 'Take your time'}</h2>
+      <h2 ref={panelTitle} tabIndex={-1}>{t(phase === 'ready' ? 'Ready when you are' : phase === 'finished' ? 'Thank you for playing' : 'Take your time')}</h2>
       {live && phase !== 'finished' && <LiveActivity activity={activity.id} patientId={patientId} gentle={gentle}
         autoStart={autoStart && !launched.current} onStart={() => { launched.current = true; start() }} onFinish={finish} useChoices={() => setChoices(true)} />}
       {!live && phase === 'ready' && <button type="button" className="button" onClick={() => { setChoices(true); start() }}>{t('Start activity')}</button>}

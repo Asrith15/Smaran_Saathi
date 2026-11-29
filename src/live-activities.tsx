@@ -156,7 +156,7 @@ export function LiveActivity({ activity, patientId, gentle, onStart, onFinish, u
   if (round === null) return <div className="activity-play">
     <button className="button" type="button" onClick={() => { onStart(); enter(0) }}>{t('Start activity')}</button>
     <button className="button button-secondary" type="button" onClick={useChoices}>{t('Use activity choices')}</button>
-    <p>Voice sends your recording to Sarvam. You can also play with choices.</p>
+    <p>{t('Voice requests are sent to Sarvam.')}</p>
   </div>
 
   const idle = phase === 'Ready'
@@ -166,7 +166,7 @@ export function LiveActivity({ activity, patientId, gentle, onStart, onFinish, u
     {visuals.length > 0 && <div className="activity-visuals" aria-hidden="true">{visuals.map((icon, index) => <span key={index}>{icon}</span>)}</div>}
     <p lang={tags[language]}>{prompts[round]}</p>
     <p role="status" lang={tags[language]}>{reply}</p>
-    {notice && <p role="status">{notice}</p>}
+    {notice && <p role="status">{t(notice) === notice && language !== 'English' && /^[A-Z]/.test(notice) ? t('The request could not be completed. Please try again.') : t(notice)}</p>}
     <button className="button voice-talk" type="button" disabled={!idle && phase !== 'Listening'}
       onClick={() => phase === 'Listening' ? void finishRecording(round) : void listen(round)}>
       {t(phase === 'Listening' ? 'Stop and send' : 'Tap to talk')}

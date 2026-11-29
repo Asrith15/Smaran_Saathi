@@ -1,3 +1,4 @@
+import { demoStoryEdition } from './demo-story-editions.ts'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { raw, Router, type RequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
@@ -78,16 +79,17 @@ async function getActivityPrompt(body: Record<string, unknown>, language: VoiceL
   return { prompt: activityPrompts[language][id][round], unclear: activityPrompts[language].unclear }
 }
 
-async function storyForVoice(patient: string, storyId: unknown) {
-  const { rows: [story] } = await database.query<{ content: string; language: VoiceLanguage }>(`
-    SELECT s.content, s.language FROM stories s
+async function storyForVoice(patient: string, storyId: unknown, edition?: VoiceLanguage) {
+  const { rows: [story] } = await database.query<{ content: string; language: VoiceLanguage; title: string; sample: boolean }>(`
+    SELECT s.content, s.language, s.title, (s.patient_id IS NULL) AS sample FROM stories s
     LEFT JOIN patient_story_preferences p ON p.patient_id=$1
     WHERE s.id=$2 AND (s.patient_id IS NULL OR s.patient_id=$1) AND s.enabled
       AND NOT (s.id = ANY(COALESCE(p.disabled_story_ids, '{}'::uuid[])))
   `, [patient, uuid(storyId, 'story ID')])
   if (!story) throw new ApiError(404, 'Story is unavailable.')
   if (story.content.length > 12000) throw new ApiError(422, 'Story text is too long for narration.')
-  return story
+  const translated = edition && story.sample && demoStoryEdition(String(storyId), story.title, edition)
+  return translated ? { ...story, ...translated, language: edition } : story
 }
 
 voiceApi.get('/', (_req, res) => {
@@ -111,7 +113,7 @@ voiceApi.post('/story-narration', narrationLimit, useVoice(async (req, res, key,
   const body = object(req.body)
   const language = choice(body, 'language', Object.keys(voices)) as VoiceLanguage
   const pace = choice(body, 'pace', Object.keys(voicePaces)) as VoicePace
-  const story = await storyForVoice(res.locals.patientId, body.storyId)
+  const story = await storyForVoice(res.locals.patientId, body.storyId, body.edition === 'localized' ? language : undefined)
   const sections = storySections(story.content)
   const section = integer(body, 'section', 0, sections.length - 1)
   const unavailable = story.language !== language
@@ -202,7 +204,7 @@ voiceApi.post('/turn', limit, raw({ type: 'audio/wav', limit: maxClipSize, infla
   }, language, res.locals.patientId)
   let context: Parameters<typeof replyTo>[5] = activity
   if (req.query.storyId !== undefined) {
-    const story = await storyForVoice(res.locals.patientId, req.query.storyId)
+    const story = await storyForVoice(res.locals.patientId, req.query.storyId, req.query.edition === 'localized' ? language : undefined)
     if (story.language !== language) throw new ApiError(422, 'Story discussion requires the story language.')
     const sections = storySections(story.content)
     const section = integer({

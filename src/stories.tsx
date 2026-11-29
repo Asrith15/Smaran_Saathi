@@ -1,3 +1,4 @@
+import { demoStoryEdition } from '../server/demo-story-editions'
 import { useLanguage } from './i18n'
 import { LiveStory } from './live-story'
 import { usePatientVoice } from './voice-client'
@@ -20,12 +21,6 @@ function StoryMetadata({ story }: { story: Story }) {
     {story.sample && <Badge>Fictional sample</Badge>}
     {!story.sample && story.category === 'Family-themed Fiction' && <Badge>Fiction</Badge>}
   </>
-}
-
-function StoryIllustration({ story }: { story: Story }) {
-  return <div className="story-illustration"><span aria-hidden="true">❧</span>
-    {story.illustration ? 'Illustration placeholder' : 'No illustration'}
-  </div>
 }
 
 function StoryForm({ story, onSave, onCancel, connected }: {
@@ -208,34 +203,55 @@ function StoryText({ story }: { story: Story }) {
   </div>
 }
 
-export function PatientStories({ library }: { library: StoryLibrary }) {
+function patientStoryEdition(story: Story, language: Story['language']): Story {
+  const edition = story.sample && demoStoryEdition(story.id, story.title, language)
+  return edition ? { ...story, ...edition, language, localizedEdition: true } : story
+}
+
+function PatientStoryMetadata({ story }: { story: Story }) {
+  const { t, locale } = usePatientLanguage()
+  const friendlyLanguage = new Intl.DisplayNames([locale], { type: 'language' }).of(languageTags[story.language])
+  return <><p>{friendlyLanguage} · {t(story.category)} · {new Intl.NumberFormat(locale).format(story.minutes)} {t('min')}</p>
+    {story.sample && <Badge>{t('Fictional sample')}</Badge>}
+    {!story.sample && story.category === 'Family-themed Fiction' && <Badge>{t('Fiction')}</Badge>}
+  </>
+}
+
+function PatientStoryIllustration({ story }: { story: Story }) {
   const { t } = usePatientLanguage()
+  return <div className="story-illustration"><span aria-hidden="true">❧</span>
+    {t(story.illustration ? 'Illustration placeholder' : 'No illustration')}
+  </div>
+}
+
+export function PatientStories({ library }: { library: StoryLibrary }) {
+  const { t, language } = usePatientLanguage()
   function priority(story: Story) {
     return Number(library.favorites.includes(story.id)) * 4
       + Number(library.languages.includes(story.language)) * 2
       + Number(library.categories.includes(story.category))
   }
   const stories = libraryStories(library).filter(story => story.enabled !== false && !library.disabled.includes(story.id))
-    .sort((a, b) => priority(b) - priority(a))
+    .sort((a, b) => priority(b) - priority(a)).map(story => patientStoryEdition(story, language))
   return <main className="container patient-family patient-stories">
     <Brand />
     <PageHeader title={t('Stories')} description={t('Choose a story to listen to or read.')} />
     {stories.length ? <ul className="family-grid">{stories.map(story => <li className="card family-card" key={story.id}>
       <Link className="story-card-link" to={story.id}>
-        <StoryIllustration story={story} />
+        <PatientStoryIllustration story={story} />
         <div className="family-card-content">
           <h2 lang={languageTags[story.language]}>{story.title}</h2>
-          <StoryMetadata story={story} />
-          {library.favorites.includes(story.id) && <Badge tone="sand">Favorite</Badge>}
+          <PatientStoryMetadata story={story} />
+          {library.favorites.includes(story.id) && <Badge tone="sand">{t('Favorite')}</Badge>}
         </div>
       </Link>
-    </li>)}</ul> : <Card><p>There are no stories to choose from right now.</p></Card>}
+    </li>)}</ul> : <Card><p>{t('Nothing to choose right now.')}</p></Card>}
     <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
   </main>
 }
 
 function StoryPlayer({ story, onPlay, patientId, gentle, autoStart }: { autoStart: boolean; story: Story; onPlay: (story: Story) => void; patientId?: string; gentle: boolean }) {
-  const { t } = usePatientLanguage()
+  const { t, language } = usePatientLanguage()
   const available = usePatientVoice(patientId)
   const live = available && patientId
   const sections = story.content.split(/\n\s*\n/)
@@ -280,9 +296,10 @@ function StoryPlayer({ story, onPlay, patientId, gentle, autoStart }: { autoStar
 
   return <main className="container patient-family patient-stories">
     <Brand />
-    <div className="page-heading"><h1 lang={languageTags[story.language]}>{story.title}</h1><StoryMetadata story={story} /></div>
+    <div className="page-heading"><h1 lang={languageTags[story.language]}>{story.title}</h1><PatientStoryMetadata story={story} /></div>
+    {story.language !== language && <p>{t('This story is available in its original language.')}</p>}
     <Card className="panel story-player">
-      <StoryIllustration story={story} />
+      <PatientStoryIllustration story={story} />
       <h2>{t('Story player')}</h2>
       {live ? <LiveStory autoStart={autoStart} story={story} patientId={patientId} gentle={gentle} onPlay={onPlay} />
         : available === null ? <p role="status">{t('Loading story')}</p> : <>
@@ -309,8 +326,7 @@ function StoryPlayer({ story, onPlay, patientId, gentle, autoStart }: { autoStar
               changeState('stopped')
             }}>{t('Stop')}</button>
           </div>
-          <p role="status"><span key={replay}>{state === 'playing' ? (replay ? 'Repeating this section (demo).' : 'Playing (demo).')
-            : state === 'paused' ? 'Paused.' : state === 'stopped' ? 'Stopped.' : 'Ready to play.'}</span></p>
+          <p role="status"><span key={replay}>{t(state === 'playing' ? (replay ? 'Repeat' : 'Narration preview') : state === 'paused' ? 'Paused' : state === 'stopped' ? 'Stop' : 'Ready when you are')}</span></p>
           {state === 'playing' || state === 'paused' ? <div className="patient-voice-stack">
             <p>{t('Narration preview')}{slow ? ` · ${t('Slow pace')}` : ''}</p>
             <p className="story-narration" lang={languageTags[story.language]}>{sections[section]}</p>
@@ -324,7 +340,7 @@ function StoryPlayer({ story, onPlay, patientId, gentle, autoStart }: { autoStar
     <Card className="panel story-reading"><details><summary>{t('Read story text')}</summary><StoryText story={story} /></details></Card>
     {available === false && <Card className="panel patient-voice-stack">
       <h2>{t('Talk about the story')}</h2>
-      <VoiceAnswer label="Ask about this story" response={() => 'We can take a quiet moment with the story. You can listen again or choose another whenever you like.'} />
+      <VoiceAnswer label="Ask about this story" response={() => t('Take your time')} />
     </Card>}
     <ButtonLink to="/patient/stories" secondary>{t('Choose another story')}</ButtonLink>
     <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
@@ -332,10 +348,11 @@ function StoryPlayer({ story, onPlay, patientId, gentle, autoStart }: { autoStar
 }
 
 export function PatientStory({ library, onPlay, patientId, gentle = false }: { library: StoryLibrary; onPlay: (story: Story) => void; patientId?: string; gentle?: boolean }) {
+  const { language } = usePatientLanguage()
   const { storyId } = useParams()
   const location = useLocation()
   const navigation = useNavigationType()
   const story = libraryStories(library).find(entry => entry.id === storyId)
   if (!story || story.enabled === false || library.disabled.includes(story.id)) return <Navigate to="/patient/stories" replace />
-  return <StoryPlayer key={`${patientId ?? 'demo'}-${story.id}-${location.key}`} autoStart={navigation !== 'POP' && location.state?.agentLaunch === true} patientId={patientId} gentle={gentle} story={story} onPlay={onPlay} />
+  return <StoryPlayer key={`${patientId ?? 'demo'}-${story.id}-${location.key}-${language}`} autoStart={navigation !== 'POP' && location.state?.agentLaunch === true} patientId={patientId} gentle={gentle} story={patientStoryEdition(story, language)} onPlay={() => onPlay(story)} />
 }

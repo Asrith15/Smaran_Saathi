@@ -117,8 +117,8 @@ export function LiveFamilyVoice({ entry, patientId, gentle, close }: {
   return <div className="patient-voice-stack voice-activity">
     <Badge>{t('Family voice')}</Badge>
     <p role="status" className="voice-state">{t(phase)}</p>
-    <p>Details are read as saved. Voice sends your question and these saved details to Sarvam.</p>
-    {notice && <p role={phase === 'Error' ? 'alert' : 'status'}>{notice}</p>}
+    <p>{t('Voice requests are sent to Sarvam.')}</p>
+    {notice && <p role={phase === 'Error' ? 'alert' : 'status'}>{t(notice) === notice && language !== 'English' && /^[A-Z]/.test(notice) ? t('The request could not be completed. Please try again.') : t(notice)}</p>}
     <div className="action-row voice-actions">
       <button type="button" className="button" autoFocus disabled={!idle} onClick={readDetails}>
         {t(entry.type === 'photo' ? 'Hear photo details' : 'Hear family details')}

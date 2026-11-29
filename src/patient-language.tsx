@@ -1,3 +1,4 @@
+import { patientModuleText } from '../server/patient-module-copy'
 import { useLanguage } from './i18n'
 import { voiceLabel } from './voice-labels'
 import { languageChoices, saveLanguage } from './spoken-guidance'
@@ -74,7 +75,10 @@ const tamil: Record<string, string> = {
 
 export function usePatientLanguage() {
   const locale = useLanguage()
-  return { ...locale, t: (text: string) => locale.language === 'Tamil' ? tamil[text] ?? locale.t(text) : locale.t(text) }
+  const { pathname } = useLocation()
+  const inModule = /^\/patient\/(today|family|activities|stories)(?:\/|$)/.test(pathname)
+  return { ...locale, t: (text: string) => (inModule ? patientModuleText(locale.language, text) : undefined)
+    ?? (locale.language === 'Tamil' ? tamil[text] : undefined) ?? locale.t(text) }
 }
 
 export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
