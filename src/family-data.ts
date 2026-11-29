@@ -8,6 +8,7 @@ export type FamilyMember = {
   relationship: string
   preferredName: string
   photo: File | null
+  photoUrl?: string
   description: string
   details: string
 }
@@ -18,6 +19,7 @@ export type AlbumPhoto = {
   familyMemberId?: string | null
   album: typeof albumCategories[number]
   photo: File | null
+  photoUrl?: string
   caption: string
   details: string
 }

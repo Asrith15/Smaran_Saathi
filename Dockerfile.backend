@@ -1,0 +1,21 @@
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY server ./server
+RUN npm run server:build
+
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY --from=build /app/server/dist ./server/dist
+COPY --from=build /app/server/migrations ./server/dist/migrations
+COPY --from=build /app/server/seed-demo.sql ./server/dist/seed-demo.sql
+RUN mkdir -p /app/uploads && chown -R node:node /app
+USER node
+ENV SERVER_HOST=0.0.0.0 SERVER_PORT=3001 UPLOADS_DIR=/app/uploads
+EXPOSE 3001
+HEALTHCHECK --interval=5s --timeout=3s --retries=12 --start-period=20s CMD node -e "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["sh", "-c", "set -eu; node server/dist/db-tools.js migrate; if [ \"$EVALUATION_MODE\" = true ]; then node server/dist/db-tools.js seed; node server/dist/setup-demo-auth.js; fi; exec node server/dist/index.js"]

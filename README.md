@@ -4,11 +4,32 @@ A voice-first companion for older adults. Built with React, TypeScript, Vite, Ta
 
 The [demo runbook](docs/demo.md) includes the 4-minute walkthrough, verification results, and remaining limitations.
 
+## One-command Docker demo
+
+Install Docker Desktop and make sure its Docker Compose plugin is available. From the repository root, start the complete app:
+
+```sh
+docker compose up --build
+```
+
+The first start downloads the Node.js, PostgreSQL, and Nginx images and the npm packages, so it needs an internet connection and can take several minutes. No host Node.js, Python, PostgreSQL, account registration, database setup, or `.env` file is needed. Open **http://localhost:8080** after the `web` service is healthy. The app and API are bound to loopback; PostgreSQL is not published to the host.
+
+| Login page | Demo email | Password |
+| --- | --- | --- |
+| `/admin/login` | `admin@smaransaathi.demo` | `Admin@123` |
+| `/caregiver/login` | `caregiver@smaransaathi.demo` | `Caregiver@123` |
+
+Each login page shows **Demo Credentials for Evaluators** and a **Use Demo Credentials** button. On the Caregiver page, choose a spoken-guidance language (English, Tamil, Telugu, Malayalam, Kannada, Hindi, or Bengali), allow microphone access, and select **Open caregiver demo by voice**. Say “Open caregiver demo” or the equivalent prompt in the selected language. Voice login recognizes only the demo request in the browser; it does not ask for or send passwords to Sarvam or an AI service. Browser speech recognition and speech output support vary; the credential autofill remains available.
+
+Patient Demo is available from the home page and uses fictional sample records. PostgreSQL records and uploaded family photos are retained in Docker named volumes across ordinary restarts. Stop the app with `docker compose down` and restart it with `docker compose up -d`. **Do not use `docker compose down --volumes` for a routine restart**; deleting volumes permanently removes demo records, edits, reminders, sessions, and photos.
+
+The voice/agent integrations need their own valid provider keys for live AI; leaving `SARVAM_API_KEY` or `GEMINI_API_KEY` unset does not prevent startup or disable non-AI app features. The app does not fabricate AI responses. To optionally provide keys or change local ports/settings, copy `.env.example` to `.env` and edit it. Troubleshoot startup with `docker compose ps` and `docker compose logs backend postgres web`; change `WEB_PORT` in `.env` if port 8080 is already occupied. Production deployments must disable evaluation mode, use a unique PostgreSQL password, set an exact HTTPS `AUTH_ORIGIN`, and provide secure deployment configuration; the public demo accounts are refused in production.
+
 ## AI agent
 
 Open the caregiver overview or the assigned Patient Mode preview to use the role-aware Gemini agent. Follow the [agent setup and test guide](docs/agent.md) for the server-only keys, supported actions, and fictional-data requirement.
 
-## Run locally
+## Run from source for development
 
 Use Node.js 22.12 or later.
 
@@ -34,7 +55,7 @@ The standalone demo needs no API keys. Signed-out Patient Mode uses only fiction
 Shared design tokens and styles live in `src/styles.css`, reusable UI in `src/ui.tsx`, and routes in `src/main.tsx`.
 
 
-## Backend and PostgreSQL
+## Manual backend and PostgreSQL development
 
 Use Node.js 22.12 or later and Docker with the Compose plugin. Run these commands from the repository root.
 
@@ -77,11 +98,10 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 **Optional local reset.** `docker compose down --volumes` permanently removes the selected Compose project's local PostgreSQL data. Confirm the project and back up anything you need before running that command explicitly. Then start PostgreSQL again and rerun the migration and seed commands. Use ordinary `docker compose down` when you only want to stop services. After a full reset, rerun staff bootstrap. To reset the guest language, clear site data or use a fresh browser profile.
 
 
-## Local staff sign-in and patient demo
+## Manual local staff sign-in and patient demo
 
 1. Start PostgreSQL, then run `npm run db:migrate` and `npm run db:seed`.
-2. In the ignored local `.env`, set `AUTH_ALLOW_DEMO_SETUP=true` and choose distinct passwords for `AUTH_DEMO_ADMIN_PASSWORD` and `AUTH_DEMO_CAREGIVER_PASSWORD`. Use at least 12 characters and at most 72 UTF-8 bytes.
-3. Run `npm run auth:setup-demo` once. It fills missing password hashes for `admin@example.com` and `ananya@example.com` without overwriting an existing password. Remove the three bootstrap values from `.env` afterward. The command refuses to run with `NODE_ENV=production`.
+2. In a local-only `.env`, set `AUTH_ALLOW_DEMO_SETUP=true` and configure demo passwords. The explicit local setup hashes passwords and fills only missing demo-account hashes; it never replaces an existing password and refuses to run with `NODE_ENV=production`.
 4. Run `npm run server:dev` and `npm run dev` in separate terminals and open the Vite URL. Sign in on the matching Admin or Caregiver login page. Vite proxies `/api` to loopback using `SERVER_PORT` (default 3001).
 
 Admin can create, edit, or deactivate caregivers, reset their passwords, and update a patient's single assignment through the current UI. Caregivers can read and update assigned patients only. A signed-in caregiver opening Patient Mode sees the seeded demo patient if assigned to them, otherwise their first assigned patient. With no caregiver session or assigned patient, Patient Mode uses fictional bundled content. The Companion, activities, stories, and Family & Photos can use live voice after server-side Sarvam setup. Photo references are metadata and appear as placeholders.

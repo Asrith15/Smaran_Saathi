@@ -1,7 +1,7 @@
 -- Stable IDs and insert-only conflicts preserve edits on later runs.
 INSERT INTO users (id, role, name, email) VALUES
-  ('10000000-0000-4000-8000-000000000001', 'admin', 'Demo Admin', 'admin@example.com'),
-  ('10000000-0000-4000-8000-000000000002', 'caregiver', 'Ananya Rao', 'ananya@example.com')
+  ('10000000-0000-4000-8000-000000000001', 'admin', 'Demo Admin', 'admin@smaransaathi.demo'),
+  ('10000000-0000-4000-8000-000000000002', 'caregiver', 'Ananya Rao', 'caregiver@smaransaathi.demo')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO patients (

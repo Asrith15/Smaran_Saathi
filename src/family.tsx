@@ -10,7 +10,7 @@ import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
 
-function Photo({ file }: { file: File | null }) {
+function Photo({ file, photoUrl }: { file: File | null; photoUrl?: string }) {
   const [src, setSrc] = useState('')
   useEffect(() => {
     if (!file) return
@@ -20,7 +20,8 @@ function Photo({ file }: { file: File | null }) {
   }, [file])
 
   return <div className="family-photo">
-    {file && src ? <img src={src} alt="Caregiver-provided photo" /> : <span>Photo unavailable</span>}
+    {file && src ? <img src={src} alt="Caregiver-provided photo" />
+      : !file && photoUrl ? <img src={photoUrl} alt="Caregiver-provided photo" /> : <span>Photo unavailable</span>}
   </div>
 }
 
@@ -56,6 +57,7 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
   const member = editor.kind === 'member' ? editor.entry : undefined
   const galleryPhoto = editor.kind === 'photo' ? editor.entry : undefined
   const currentPhoto = editor.entry?.photo
+  const currentPhotoUrl = editor.entry?.photoUrl
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -72,6 +74,7 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
 
     const picked = data.get('photo')
     let photo = data.has('removePhoto') ? null : currentPhoto ?? null
+    let photoUrl = data.has('removePhoto') ? undefined : currentPhotoUrl
     if (picked instanceof File && picked.name) {
       if (!imageTypes.includes(picked.type) || picked.size > 5 * 1024 * 1024) {
         setError('Choose a JPEG, PNG, or WebP image up to 5 MB.')
@@ -89,19 +92,20 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
       }
       if (!alive.current) return
       photo = picked
+      photoUrl = undefined
     }
 
     const id = editor.entry?.id ?? crypto.randomUUID()
     const details = value('details')
     if (editor.kind === 'member') {
-      await onSave({ id, name, relationship, preferredName: value('preferredName'), description: value('description'), details, photo })
+      await onSave({ id, name, relationship, preferredName: value('preferredName'), description: value('description'), details, photo, photoUrl })
       setPending(false)
       return
     }
     const album = albumCategories.find(category => category === value('album'))
     if (album) await onSave({
       id, album, caption: value('caption'), details, photo,
-      storageRef: value('storageRef'), familyMemberId: value('familyMemberId') || null,
+      photoUrl, storageRef: value('storageRef'), familyMemberId: value('familyMemberId') || null,
     })
     setPending(false)
   }
@@ -125,7 +129,12 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
           <label>Caption<input name="caption" maxLength={160} defaultValue={galleryPhoto?.caption} /></label>
         </>}
         <label>Details{editor.kind === 'member' ? ' and topics' : ''} (optional)<textarea name="details" maxLength={1000} defaultValue={editor.entry?.details} /></label>
-        {connected ? editor.kind === 'photo' && <>
+        <>
+          <label>Photo (optional)<input type="file" name="photo" accept={imageTypes.join(',')} aria-describedby="family-photo-help" /></label>
+          <p id="family-photo-help">JPEG, PNG, or WebP up to 5 MB. Photos are saved with this patient’s records.</p>
+          {(currentPhoto || currentPhotoUrl) && <div className="profile-checks"><label><input type="checkbox" name="removePhoto" /> Remove existing image</label></div>}
+        </>
+        {connected && editor.kind === 'photo' && <>
           <label>Storage reference (optional)<input name="storageRef" maxLength={500} defaultValue={galleryPhoto?.storageRef} /></label>
           <div className="field"><label htmlFor="photo-member">Linked family member (optional)</label>
             <select id="photo-member" name="familyMemberId" defaultValue={galleryPhoto?.familyMemberId ?? ''}>
@@ -133,11 +142,6 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
               {members.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
             </select>
           </div>
-          <p>Save photo details and a reference. The gallery displays a placeholder.</p>
-        </> : <>
-        <label>Photo (optional)<input type="file" name="photo" accept={imageTypes.join(',')} aria-describedby="family-photo-help" /></label>
-        <p id="family-photo-help">JPEG, PNG, or WebP up to 5 MB. Selected images stay in this browser session.</p>
-        {currentPhoto && <div className="profile-checks"><label><input type="checkbox" name="removePhoto" /> Remove existing image</label></div>}
         </>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="action-row">
@@ -197,7 +201,7 @@ function FamilyManager({ family, onChange, connected }: { family: FamilyCollecti
         <button className="button" type="button" disabled={!!editor || !!removal} onClick={() => setEditor({ kind: 'member' })}>Add family member</button>
       </div>
       {members.length ? <ul className="family-grid">{members.map(member => <li className="card family-card" key={member.id}>
-        <Photo file={member.photo} />
+        <Photo file={member.photo} photoUrl={member.photoUrl} />
         <MemberInfo member={member} />
         <div className="action-row family-card-content">
           <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Edit ${member.name}`} onClick={() => setEditor({ kind: 'member', entry: member })}>Edit</button>
@@ -215,7 +219,7 @@ function FamilyManager({ family, onChange, connected }: { family: FamilyCollecti
         <button className="button" type="button" disabled={!!editor || !!removal} onClick={() => setEditor({ kind: 'photo' })}>Add album photo</button>
       </div>
       {photos.length ? <ul className="family-grid">{photos.map(photo => <li className="card family-card" key={photo.id}>
-        <Photo file={photo.photo} />
+        <Photo file={photo.photo} photoUrl={photo.photoUrl} />
         <div className="family-card-content">
           <Badge>{photo.album}</Badge>
           {connected && photo.storageRef && <p>Storage reference: {photo.storageRef}</p>}
@@ -268,7 +272,7 @@ export function PatientFamily({ family, patientId, gentle = false }: { family: F
     <Brand />
     <PageHeader title={t('My family')} description={t('Your family members and their photos.')} />
     {family.members.length ? <ul className="family-grid">{family.members.map(member => <li className="card family-card" key={member.id}>
-      <Photo file={member.photo} />
+      <Photo file={member.photo} photoUrl={member.photoUrl} />
       <MemberInfo member={member} simple />
       <div className="family-card-content patient-voice-stack">
         {available ? voice({ type: 'member', id: member.id }, member.name) : available === false && <>
@@ -280,7 +284,7 @@ export function PatientFamily({ family, patientId, gentle = false }: { family: F
     {family.photos.length > 0 && <section className="family-section" aria-label="Photo albums">
       <h2>{t('Photo albums')}</h2>
       <ul className="family-grid">{family.photos.map(photo => <li className="card family-card" key={photo.id}>
-        <Photo file={photo.photo} />
+        <Photo file={photo.photo} photoUrl={photo.photoUrl} />
         <div className="family-card-content patient-voice-stack">
           <h3>{photo.caption || 'Caption not provided'}</h3>
           {photo.details && <p>{photo.details}</p>}
