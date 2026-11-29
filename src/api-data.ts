@@ -44,15 +44,11 @@ type ApiData = {
 }
 type State = { mode: 'loading' | 'demo' | 'error' } | { mode: 'api'; data: ApiData }
 
-function photosWithPlaceholders<T>(rows: T[]) {
-  return rows.map(row => ({ ...row, photo: null }))
-}
-
 async function loadPatient(id: string, signal: AbortSignal): Promise<PatientData> {
   const path = `/patients/${id}`
   const [members, photos, routines, reminders, activity, stories, preferences] = await Promise.all([
-    request<Omit<FamilyMember, 'photo'>[]>(`${path}/family`, undefined, signal),
-    request<Omit<AlbumPhoto, 'photo'>[]>(`${path}/photos`, undefined, signal),
+    request<(Omit<FamilyMember, 'photo'> & { hasPhoto: boolean })[]>(`${path}/family`, undefined, signal),
+    request<(Omit<AlbumPhoto, 'photo'> & { hasPhoto: boolean })[]>(`${path}/photos`, undefined, signal),
     request<ScheduleEntry[]>(`${path}/routines`, undefined, signal),
     request<ScheduleEntry[]>(`${path}/reminders`, undefined, signal),
     request<ActivitySettings>(`${path}/activity-preferences`, undefined, signal),
@@ -60,7 +56,14 @@ async function loadPatient(id: string, signal: AbortSignal): Promise<PatientData
     request<StoryPreferences>(`${path}/story-preferences`, undefined, signal),
   ])
   return {
-    family: { members: photosWithPlaceholders(members), photos: photosWithPlaceholders(photos) },
+    family: {
+      members: members.map(({ hasPhoto, ...member }) => ({
+        ...member, photo: null, photoUrl: hasPhoto ? `${path}/family/${member.id}/photo` : undefined,
+      })),
+      photos: photos.map(({ hasPhoto, ...photo }) => ({
+        ...photo, photo: null, photoUrl: hasPhoto ? `${path}/photos/${photo.id}/photo` : undefined,
+      })),
+    },
     schedule: { routines, reminders }, activity,
     library: {
       ...preferences, samples: stories.filter(story => story.sample), custom: stories.filter(story => !story.sample),
@@ -99,6 +102,41 @@ async function saveList<T extends Item>(path: string, before: T[], after: T[], b
   else if (changed) {
     const exists = before.some(item => item.id === changed.id)
     await request(exists ? `${path}/${changed.id}` : path, { method: exists ? 'PUT' : 'POST', body: body(changed) })
+  }
+}
+
+async function uploadFamilyPhoto(path: string, id: string, photo?: File) {
+  const response = await fetch(`/api${path}/${id}/photo`, {
+    method: photo ? 'PUT' : 'DELETE',
+    headers: photo ? { 'Content-Type': photo.type } : undefined,
+    body: photo,
+    signal: AbortSignal.timeout(12000),
+  })
+  if (!response.ok) {
+    const envelope = await response.json().catch(() => undefined)
+    throw new RequestError(response.status, envelope?.error?.message ?? 'Photo could not be saved.')
+  }
+}
+
+async function saveFamilyList<T extends (FamilyMember | AlbumPhoto) & Item>(path: string, before: T[], after: T[]) {
+  if (before === after) return
+  const removed = before.find(item => !after.some(entry => entry.id === item.id))
+  const changed = after.find(item => !before.includes(item))
+  if (removed) {
+    await request(`${path}/${removed.id}`, { method: 'DELETE' })
+    return
+  }
+  if (!changed) return
+  const existing = before.some(item => item.id === changed.id)
+  const { id, photo, photoUrl: _photoUrl, ...metadata } = changed
+  const saved = await request<{ id: string }>(existing ? `${path}/${id}` : path, {
+    method: existing ? 'PUT' : 'POST',
+    body: metadata,
+  })
+  const savedId = existing ? id : saved.id
+  if (photo) await uploadFamilyPhoto(path, savedId, photo)
+  else if (existing && before.find(item => item.id === id)?.photoUrl && !changed.photoUrl) {
+    await uploadFamilyPhoto(path, savedId)
   }
 }
 
@@ -217,9 +255,9 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
     saveFamily: (id: string, family: FamilyCollection) => write(id, async (path, record) => {
       // An editor changes only one collection per action.
       if (family.members !== record.family.members) {
-        await saveList(`${path}/family`, record.family.members, family.members, ({ photo: _photo, ...member }) => member)
+        await saveFamilyList(`${path}/family`, record.family.members, family.members)
       } else {
-        await saveList(`${path}/photos`, record.family.photos, family.photos, ({ photo: _photo, ...metadata }) => metadata)
+        await saveFamilyList(`${path}/photos`, record.family.photos, family.photos)
       }
     }),
     saveSchedule: (id: string, kind: keyof PatientSchedule, entries: ScheduleEntry[]) => write(id, async (path, record) => {

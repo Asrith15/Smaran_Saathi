@@ -54,6 +54,10 @@ a:focus-visible { outline: 3px solid var(--color-action); outline-offset: 4px; }
 .page-heading p { max-width: 50ch; font-size: 1.1rem; }
 .centered { min-height: 100svh; display: grid; justify-items: center; align-content: center; gap: 1.5rem; padding-block: 2rem; }
 .login-card { display: grid; justify-items: start; gap: 1.25rem; max-width: 34rem; }
+.demo-credentials { display: grid; gap: .55rem; width: 100%; padding-top: 1rem; border-top: 1px solid #dedfd5; }
+.demo-credentials h2 { font-size: 1.2rem; }
+.demo-credentials p { margin: 0; overflow-wrap: anywhere; }
+.demo-credentials label { display: grid; gap: .4rem; }
 .workspace { min-height: 100svh; display: grid; grid-template-columns: 15rem minmax(0, 1fr); }
 .sidebar { background: var(--color-lavender); padding: 1.5rem; }
 .workspace-caregiver .sidebar { background: var(--color-sand); }

@@ -9,6 +9,7 @@ import { database } from './database.ts'
 export type Staff = { id: string; name: string; email: string; role: 'admin' | 'caregiver'; active: boolean }
 const lifetime = 8 * 60 * 60 * 1000
 const secure = process.env.NODE_ENV === 'production' || process.env.AUTH_COOKIE_SECURE === 'true'
+export const localEvaluation = process.env.NODE_ENV !== 'production' && process.env.EVALUATION_MODE === 'true'
 const cookieName = secure ? '__Host-ss_session' : 'ss_session'
 const cookieOptions = { httpOnly: true, sameSite: 'strict' as const, path: '/', secure }
 const dummyHash = hash(randomBytes(32).toString('hex'), 12)
@@ -67,6 +68,17 @@ export const verifyOrigin: RequestHandler = (req, _res, next) => {
 }
 
 export const auth = Router()
+auth.get('/demo-credentials', (_req, res) => {
+  if (!localEvaluation) return res.json({ data: { enabled: false } })
+  res.json({
+    data: {
+      enabled: true,
+      admin: { email: 'admin@smaransaathi.demo', password: process.env.AUTH_DEMO_ADMIN_PASSWORD ?? 'Admin@123' },
+      caregiver: { email: 'caregiver@smaransaathi.demo', password: process.env.AUTH_DEMO_CAREGIVER_PASSWORD ?? 'Caregiver@123' },
+    },
+  })
+})
+
 const limitLogin = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 12,
@@ -80,6 +92,9 @@ auth.post('/login', limitLogin, async (req, res) => {
   const body = object(req.body)
   if (typeof body.email !== 'string' || body.email.length > 254 ||
       typeof body.password !== 'string' || !body.password || Buffer.byteLength(body.password) > 72) {
+    throw new ApiError(401, message)
+  }
+  if (!localEvaluation && ['admin@smaransaathi.demo', 'caregiver@smaransaathi.demo'].includes(body.email.trim().toLowerCase())) {
     throw new ApiError(401, message)
   }
   const role = choice(body, 'role', ['admin', 'caregiver'])
