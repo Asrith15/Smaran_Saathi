@@ -21,7 +21,7 @@ export function patientClock(patient: { profile?: { timezone?: string } }, now?:
   return scheduleClock(patient.profile?.timezone || 'Asia/Kolkata', now)
 }
 
-async function remindersForToday(patientId: string, clock: Now, id?: string) {
+export async function remindersForToday(patientId: string, clock: Now, id?: string) {
   const { rows } = await database.query<Reminder>(`
     SELECT r.id, r.title, coalesce(r.description, '') AS description,
       to_char(r.scheduled_time, 'HH24:MI') AS time, r.scheduled_time <= $4::time AS due,

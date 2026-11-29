@@ -328,3 +328,16 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .family-voice-reply summary { cursor: pointer; min-height: 44px; padding-block: .55rem; font-weight: 850; }
 .family-voice-reply summary:focus-visible { outline: 3px solid var(--color-action); outline-offset: 3px; }
 .family-voice-reply p { white-space: pre-wrap; }
+
+.agent-panel { display: grid; gap: .75rem; margin-block: 1rem; }
+.agent-panel label { display: grid; gap: .35rem; font-weight: 800; }
+.agent-panel :is(input, select) { width: 100%; min-height: 48px; border: 1px solid var(--color-action); border-radius: .65rem; background: white; padding: .55rem .75rem; }
+.agent-settings, .agent-input { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.agent-input label { flex: 1 1 15rem; }
+.agent-input .button, .patient-agent .button { min-height: 52px; }
+.agent-results { border-inline-start: 3px solid var(--color-action); padding-inline-start: .75rem; overflow-wrap: anywhere; }
+.agent-results ul { list-style: disc; padding-inline-start: 1.35rem; }
+
+.patient-agent[data-contrast="true"] { --color-muted: #182923; --color-action: #173b30; }
+.patient-agent[data-text-size="Large"] { font-size: 1.125rem; }
+.patient-agent[data-text-size="Extra Large"] { font-size: 1.3rem; }

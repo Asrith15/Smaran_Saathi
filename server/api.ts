@@ -1,12 +1,14 @@
+import { createAgentRouter } from './agent-api.ts'
+import { getActivityPreferences, saveActivityPreferences, saveProfile } from './patient-settings.ts'
 import { Router, type ErrorRequestHandler } from 'express'
 import { adminApi } from './admin-api.ts'
 import { auth, requireStaff, verifyOrigin } from './auth.ts'
 import { database } from './database.ts'
-import { getPatient, listPatients, updatePatient } from './patients-repository.ts'
+import { getPatient, listPatients } from './patients-repository.ts'
 import { scheduleApi } from './schedule-voice.ts'
 import { voiceApi } from './voice-api.ts'
 import { patientResources } from './patient-resources.ts'
-import { ApiError, activityCategories, bool, choice, choices, ids, integer, invalid, languages, object, storyCategories, text, uuid } from './api-validation.ts'
+import { ApiError, choices, ids, invalid, languages, object, storyCategories, uuid } from './api-validation.ts'
 
 export const api = Router()
 const patient = Router({ mergeParams: true })
@@ -38,60 +40,9 @@ api.use('/patients/:patientId', async (req, res, next) => {
 
 patient.get('/', (_req, res) => res.json({ data: res.locals.patient }))
 
-patient.put('/', async (req, res) => {
-  const body = object(req.body)
-  const profile = object(body.profile, 'profile')
-  const timezone = text(profile, 'timezone', 80) || 'Asia/Kolkata'
-  try { new Intl.DateTimeFormat('en', { timeZone: timezone }) } catch { invalid('timezone') }
-  const primary = choice(profile, 'primaryLanguage', languages)
-  const additional = choices(profile, 'additionalLanguages', languages)
-  if (additional.includes(primary)) invalid('additionalLanguages')
-  const updated = await updatePatient(res.locals.patientId, [
-    text(body, 'name', 100, true), body.age == null ? null : integer(body, 'age', 0, 130),
-    text(body, 'city', 100), text(profile, 'preferredName', 100), text(profile, 'gender', 40), timezone,
-    primary, additional, text(profile, 'notes', 1000), text(profile, 'speakingStyle', 180),
-    choice(profile, 'pace', ['Slow', 'Normal']), choice(profile, 'responseLength', ['Short', 'Moderate', 'Detailed']),
-    text(profile, 'addressStyle', 180), text(profile, 'favoriteTopics', 500), text(profile, 'avoidTopics', 500),
-    choice(profile, 'textSize', ['Normal', 'Large', 'Extra Large']), choice(profile, 'voiceSpeed', ['Slow', 'Normal']),
-    bool(profile, 'simpleInterface'), bool(profile, 'reducedAnimation'), bool(profile, 'highContrast'),
-  ])
-  if (!updated) throw new ApiError(404, 'Patient not found.')
-  res.json({ data: updated })
-})
-
-patient.get('/activity-preferences', async (_req, res) => {
-  const { rows: [settings] } = await database.query(`
-    SELECT
-      (SELECT coalesce(jsonb_object_agg(activity_id, enabled), '{}') FROM patient_activities WHERE patient_id=$1) AS enabled,
-      (SELECT coalesce(jsonb_object_agg(activity_id, favorite), '{}') FROM patient_activities WHERE patient_id=$1) AS favorites,
-      (SELECT preferred_categories FROM patient_activity_preferences WHERE patient_id=$1) AS categories
-  `, [res.locals.patientId])
-  res.json({ data: { ...settings, categories: settings.categories ?? [] } })
-})
-
-patient.put('/activity-preferences', async (req, res) => {
-  const body = object(req.body)
-  const enabled = object(body.enabled, 'enabled')
-  const favorites = object(body.favorites, 'favorites')
-  const categories = choices(body, 'categories', activityCategories)
-  const keys = new Set([...Object.keys(enabled), ...Object.keys(favorites)])
-  const { rows: catalog } = await database.query<{ id: string }>('SELECT id FROM activities')
-  if ([...keys].some(key => !catalog.some(entry => entry.id === key))) invalid('activity ID')
-  const flags = catalog.map(({ id }) => ({ id, enabled: bool(enabled, id, true), favorite: bool(favorites, id, false) }))
-  await database.query(`
-    WITH preferences AS (
-      INSERT INTO patient_activity_preferences (patient_id, preferred_categories) VALUES ($1, $2)
-      ON CONFLICT (patient_id) DO UPDATE SET preferred_categories=EXCLUDED.preferred_categories
-    )
-    INSERT INTO patient_activities (patient_id, activity_id, enabled, favorite)
-    SELECT $1, id, enabled, favorite FROM jsonb_to_recordset($3) AS flags(id text, enabled boolean, favorite boolean)
-    ON CONFLICT (patient_id, activity_id) DO UPDATE SET enabled=EXCLUDED.enabled, favorite=EXCLUDED.favorite
-  `, [res.locals.patientId, categories, JSON.stringify(flags)])
-  res.json({ data: {
-    enabled: Object.fromEntries(flags.map(flag => [flag.id, flag.enabled])),
-    favorites: Object.fromEntries(flags.map(flag => [flag.id, flag.favorite])), categories,
-  } })
-})
+patient.put('/', async (req, res) => res.json({ data: await saveProfile(res.locals.patientId, req.body) }))
+patient.get('/activity-preferences', async (_req, res) => res.json({ data: await getActivityPreferences(res.locals.patientId) }))
+patient.put('/activity-preferences', async (req, res) => res.json({ data: await saveActivityPreferences(res.locals.patientId, req.body) }))
 
 patient.get('/story-preferences', async (_req, res) => {
   const { rows: [prefs] } = await database.query(`
@@ -125,6 +76,8 @@ patient.put('/story-preferences', async (req, res) => {
   res.json({ data: prefs })
 })
 
+patient.use('/agent/caregiver', createAgentRouter('caregiver'))
+patient.use('/agent/patient', createAgentRouter('patient'))
 patient.use('/schedule', scheduleApi)
 patient.use('/voice', voiceApi)
 patient.use(patientResources)

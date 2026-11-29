@@ -3,7 +3,7 @@ import { usePatientVoice } from './voice-client'
 import { usePatientLanguage } from './patient-language'
 import { VoiceAnswer } from './patient-voice'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { languages, type DemoPatient } from './demo'
 import { defaultLibrary, libraryStories, storyCategories, type Story, type StoryLibrary } from './story-data'
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
@@ -230,7 +230,7 @@ export function PatientStories({ library }: { library: StoryLibrary }) {
   </main>
 }
 
-function StoryPlayer({ story, onPlay, patientId, gentle }: { story: Story; onPlay: (story: Story) => void; patientId?: string; gentle: boolean }) {
+function StoryPlayer({ story, onPlay, patientId, gentle, autoStart }: { autoStart: boolean; story: Story; onPlay: (story: Story) => void; patientId?: string; gentle: boolean }) {
   const { t } = usePatientLanguage()
   const available = usePatientVoice(patientId)
   const live = available && patientId
@@ -242,6 +242,14 @@ function StoryPlayer({ story, onPlay, patientId, gentle }: { story: Story; onPla
   const playButton = useRef<HTMLButtonElement>(null)
   const pauseButton = useRef<HTMLButtonElement>(null)
   const moveFocus = useRef(false)
+  const launched = useRef(false)
+  useEffect(() => {
+    if (autoStart && available === false && !launched.current) {
+      launched.current = true
+      onPlay(story)
+      changeState('playing')
+    }
+  }, [autoStart, available])
 
   useEffect(() => {
     if (moveFocus.current) {
@@ -272,7 +280,7 @@ function StoryPlayer({ story, onPlay, patientId, gentle }: { story: Story; onPla
     <Card className="panel story-player">
       <StoryIllustration story={story} />
       <h2>{t('Story player')}</h2>
-      {live ? <LiveStory story={story} patientId={patientId} gentle={gentle} onPlay={onPlay} />
+      {live ? <LiveStory autoStart={autoStart} story={story} patientId={patientId} gentle={gentle} onPlay={onPlay} />
         : available === null ? <p role="status">{t('Loading story')}</p> : <>
           <Badge>{t('Voice demo')}</Badge>
           <div className="action-row">
@@ -321,7 +329,9 @@ function StoryPlayer({ story, onPlay, patientId, gentle }: { story: Story; onPla
 
 export function PatientStory({ library, onPlay, patientId, gentle = false }: { library: StoryLibrary; onPlay: (story: Story) => void; patientId?: string; gentle?: boolean }) {
   const { storyId } = useParams()
+  const location = useLocation()
+  const navigation = useNavigationType()
   const story = libraryStories(library).find(entry => entry.id === storyId)
   if (!story || story.enabled === false || library.disabled.includes(story.id)) return <Navigate to="/patient/stories" replace />
-  return <StoryPlayer key={`${patientId ?? 'demo'}-${story.id}`} patientId={patientId} gentle={gentle} story={story} onPlay={onPlay} />
+  return <StoryPlayer key={`${patientId ?? 'demo'}-${story.id}-${location.key}`} autoStart={navigation !== 'POP' && location.state?.agentLaunch === true} patientId={patientId} gentle={gentle} story={story} onPlay={onPlay} />
 }

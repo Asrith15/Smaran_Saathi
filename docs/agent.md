@@ -1,0 +1,48 @@
+# SmaranSaathi AI agent
+
+The caregiver overview and assigned Patient Mode preview offer voice and text requests. The agent can use the saved records and launch the existing patient experiences. The manual forms, navigation, and signed-out demo remain available.
+
+## Run locally with fictional data
+
+1. Follow the [local setup](../README.md#backend-and-postgresql), migrate and seed a demo database, then bootstrap the demo staff accounts. Use fictional data throughout the database and in every request.
+2. Create a Gemini key in Google AI Studio and save it privately in the server’s ignored `.env`. Set `AGENT_SYNTHETIC_DEMO=true` and `AGENT_PROVIDER=gemini`. The default `AGENT_MODEL=gemini-3.8-flash` is configurable. Select a model with native function calling and check free-tier eligibility for your own project and region. Google documents a free tier for this model. Availability, quotas, and terms may change. [Google AI Studio](https://aistudio.google.com/api-keys) · [Model and function calling](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) · [Pricing](https://ai.google.dev/gemini-api/docs/pricing)
+3. Add a private `SARVAM_API_KEY` to enable microphone input and spoken replies. The agent uses the existing Sarvam WAV capture, speech-to-text, synthesis, and playback. Text works with Gemini alone. Restart the API and open the frontend through localhost. Sign in as the caregiver assigned to the seeded Meena Paati demo patient.
+4. Try the agent on the caregiver overview. Open Patient Demo while signed in to use the patient agent, and select the language you want to use. The patient agent API defaults to the saved preferred language when the caller hasn’t selected one.
+
+**Privacy.** Keep the agent disabled on any database that contains real patient data. The feature is off by default and also checks for the assigned seeded patient ID. That ID does not guarantee the records or microphone input are fictional. Google's unpaid-service terms describe use of submitted content and generated responses to improve products and possible human review. Only fictional input is suitable here. Gemini receives current text, role, language, the local date, tool definitions, any active schedule draft, and status-only tool results. Sarvam receives a voice recording only on a microphone turn and reply text for spoken output. The app does not persist recordings, transcripts, responses, or conversation history. [Gemini API terms](https://ai.google.dev/gemini-api/terms)
+
+## What the agent can do
+
+| Caregiver tools | Behavior |
+| --- | --- |
+| Schedule | Lists routines and reminders, or queries today, tomorrow, a date, or the next item. Creates and edits schedules with daily, weekly, or one-time recurrence. It checks for identical creates and asks for missing fields. Several complete actions can run in one request. Ambiguous schedule entries are queued and clarified one at a time. |
+| Family, photos, and stories | Lists saved records and proposes creates, edits, and deletes. Photo entries support metadata and links to saved family members. Shared sample stories are read-only. Image files and identity recognition are outside the feature. |
+| Profile and activities | Lists supported preferences and the actual activity catalog. Proposes edits to supported patient preferences, preferred language, activity enablement, favorites, and categories. |
+| Navigation | Opens an allowed manual section. The Settings destination remains a placeholder. |
+
+| Patient tools | Behavior |
+| --- | --- |
+| Activities and stories | Selects an enabled activity and starts its existing session. Opens a story in the selected language, starts narration or the built-in preview, and can select a different available story on request. |
+| Schedule | Reads the saved next entry in the patient’s timezone and excludes completed reminders from the next-item result. Some saved content retains its original language. |
+| Navigation and exit | Opens the family page, schedule, activities, stories, or Voice Companion. Stop and refusal return to Patient Home. Patient tools are read-only. The preview still relies on a caregiver session. Separate authentication for patient devices is outside this update. |
+
+The backend checks assignment and validates every tool call before it uses the existing services. It runs at most six caregiver tools or one patient tool per turn. Only the application’s fixed route events can open pages or sessions. Schedule changes require unambiguous data and show the saved result. Deletes and edits outside the schedule require confirmation with a one-use, server-issued ID that expires after 90 seconds. Follow-up schedule drafts and the most recent correction target expire after two minutes of inactivity, or are cleared by Stop or logout. Ambiguities in non-schedule edits may require restating the full request. Some operational messages are in English. Audio can be blocked by browser autoplay settings, in which case the existing play controls are available.
+
+## Manual check
+
+- Add “Breakfast at 8 AM every day,” then repeat the request and check that you get one entry. Say “Actually, make it 8:30 AM” and verify the same entry changes. Try “Add a walk reminder,” answer the time prompt with “6 in the evening,” then provide recurrence.
+- Ask to add three daily items with bare clock hours and follow the prompts one at a time. Try “Tomorrow add lunch at 1 PM,” then verify it with “What is scheduled tomorrow?”
+- Ask to delete the walk reminder. Cancel once and verify it remains. Ask again, confirm, and verify removal. Change the preferred language to Tamil and verify the confirmation and saved profile. Ask “Open routines.”
+- Switch to Patient Demo with English selected. Ask for an activity, play with pictures, request a story and another story, ask what is next, open the family page, and open Voice Companion. Try “Stop” or “I don't want this” and check that playback and navigation stop as expected. With Sarvam configured, repeat a request via **Tap to talk** and **Stop and send**.
+- If **Tap to talk** is absent, check Sarvam configuration. If the agent is disabled, check demo mode, assignment, and the Gemini key. If the API returns a provider or quota error, use the manual controls and retry when the provider is available. Check the saved records before retrying a request that timed out or was interrupted.
+
+## Verification
+
+```sh
+npm run build
+npm run server:build
+npm run test:voice
+npm run test:agent
+```
+
+The HTTP integration test is opt-in. Point it at a **disposable**, migrated and seeded demo database and run `AGENT_TEST_DATABASE=true npm run test:agent`. The test uses PostgreSQL, staff login and assignment checks, the actual agent API, and a stubbed Gemini transport. Browser smoke checks use Chromium with synthetic microphone input and stubbed Gemini and Sarvam responses. Live provider credentials, speech accuracy, and live intent interpretation were outside those checks. No lint script is configured.

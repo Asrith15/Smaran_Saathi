@@ -11,7 +11,7 @@ type Resource = {
   includeSamples?: boolean
 }
 
-const scheduleCategories = ['Meals', 'Hydration', 'Activities', 'Appointments', 'Family', 'Rest', 'Medication Schedule', 'Custom']
+export const scheduleCategories = ['Meals', 'Hydration', 'Activities', 'Appointments', 'Family', 'Rest', 'Medication Schedule', 'Custom']
 const scheduleSelect = `
   id, title, coalesce(description, '') AS description, category, to_char(scheduled_time, 'HH24:MI') AS time, enabled,
   CASE recurrence
@@ -39,7 +39,7 @@ function schedule(body: Body) {
   }
 }
 
-const resources: Record<string, Resource> = {
+const resources = {
   family: {
     table: 'family_members', order: 'created_at, id',
     select: `id, name, relationship, coalesce(preferred_name, '') AS "preferredName",
@@ -80,58 +80,74 @@ const resources: Record<string, Resource> = {
       enabled: bool(body, 'enabled', true),
     }),
   },
-}
+} satisfies Record<string, Resource>
+
+export type ResourceName = keyof typeof resources
+export const resourceNames = Object.keys(resources) as ResourceName[]
 
 export const patientResources = Router({ mergeParams: true })
 
-// Identifiers come exclusively from the resource descriptors. Request values use placeholders.
-for (const [route, resource] of Object.entries(resources)) {
-  const { table, select, order, fields, includeSamples } = resource
-  const path = `/${route}`
+// Identifiers come exclusively from the resource descriptors.
+export async function listResource(name: ResourceName, patientId: string) {
+  const { table, select, order, includeSamples }: Resource = resources[name]
   const scope = includeSamples ? '(patient_id = $1 OR patient_id IS NULL)' : 'patient_id = $1'
+  const { rows } = await database.query(`SELECT ${select} FROM ${table} WHERE ${scope} ORDER BY ${order}`, [patientId])
+  return rows
+}
 
-  patientResources.get(path, async (req, res) => {
-    const { rows } = await database.query(`SELECT ${select} FROM ${table} WHERE ${scope} ORDER BY ${order}`, [res.locals.patientId])
-    res.json({ data: rows })
-  })
+export async function getResource(name: ResourceName, patientId: string, id: unknown) {
+  const { table, select, includeSamples }: Resource = resources[name]
+  const scope = includeSamples ? '(patient_id = $1 OR patient_id IS NULL)' : 'patient_id = $1'
+  const { rows: [entry] } = await database.query(
+    `SELECT ${select} FROM ${table} WHERE ${scope} AND id = $2`, [patientId, uuid(id)],
+  )
+  if (!entry) throw new ApiError(404, 'Record not found.')
+  return entry
+}
 
-  patientResources.get(`${path}/:id`, async (req, res) => {
-    const { rows: [entry] } = await database.query(
-      `SELECT ${select} FROM ${table} WHERE ${scope} AND id = $2`, [res.locals.patientId, uuid(req.params.id)],
-    )
-    if (!entry) throw new ApiError(404, 'Record not found.')
-    res.json({ data: entry })
-  })
+export function validateResource(name: ResourceName, body: unknown) {
+  return resources[name].fields(object(body))
+}
 
-  patientResources.post(path, async (req, res) => {
-    const entry = fields(object(req.body))
-    const values = Object.values(entry)
-    const columns = Object.keys(entry).join(', ')
-    const placeholders = values.map((_, index) => `$${index + 2}`).join(', ')
-    const { rows: [created] } = await database.query(
-      `INSERT INTO ${table} (patient_id, ${columns}) VALUES ($1, ${placeholders}) RETURNING ${select}`,
-      [res.locals.patientId, ...values],
-    )
-    res.status(201).json({ data: created })
-  })
-
-  patientResources.put(`${path}/:id`, async (req, res) => {
-    const entry = fields(object(req.body))
+export async function saveResource(name: ResourceName, patientId: string, body: unknown, id?: string) {
+  const { table, select }: Resource = resources[name]
+  const entry = validateResource(name, body)
+  const values = Object.values(entry)
+  if (id !== undefined) {
     const assignments = Object.keys(entry).map((column, index) => `${column} = $${index + 3}`).join(', ')
     const { rows: [updated] } = await database.query(
       `UPDATE ${table} SET ${assignments} WHERE patient_id = $1 AND id = $2 RETURNING ${select}`,
-      [res.locals.patientId, uuid(req.params.id), ...Object.values(entry)],
+      [patientId, uuid(id), ...values],
     )
     if (!updated) throw new ApiError(404, 'Editable record not found.')
-    res.json({ data: updated })
-  })
+    return updated
+  }
 
+  const columns = Object.keys(entry).join(', ')
+  const placeholders = values.map((_, index) => `$${index + 2}`).join(', ')
+  const { rows: [created] } = await database.query(
+    `INSERT INTO ${table} (patient_id, ${columns}) VALUES ($1, ${placeholders}) RETURNING ${select}`,
+    [patientId, ...values],
+  )
+  return created
+}
+
+export async function deleteResource(name: ResourceName, patientId: string, id: unknown) {
+  const { table } = resources[name]
+  const { rowCount } = await database.query(
+    `DELETE FROM ${table} WHERE patient_id = $1 AND id = $2`, [patientId, uuid(id)],
+  )
+  if (!rowCount) throw new ApiError(404, 'Editable record not found.')
+}
+
+for (const name of resourceNames) {
+  const path = `/${name}`
+  patientResources.get(path, async (_req, res) => res.json({ data: await listResource(name, res.locals.patientId) }))
+  patientResources.get(`${path}/:id`, async (req, res) => res.json({ data: await getResource(name, res.locals.patientId, req.params.id) }))
+  patientResources.post(path, async (req, res) => res.status(201).json({ data: await saveResource(name, res.locals.patientId, req.body) }))
+  patientResources.put(`${path}/:id`, async (req, res) => res.json({ data: await saveResource(name, res.locals.patientId, req.body, req.params.id) }))
   patientResources.delete(`${path}/:id`, async (req, res) => {
-    const id = uuid(req.params.id)
-    const { rowCount } = await database.query(
-      `DELETE FROM ${table} WHERE patient_id = $1 AND id = $2`, [res.locals.patientId, id],
-    )
-    if (!rowCount) throw new ApiError(404, 'Editable record not found.')
+    await deleteResource(name, res.locals.patientId, req.params.id)
     res.status(204).end()
   })
 }

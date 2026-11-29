@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { randomBytes } from 'node:crypto'
+import test from 'node:test'
+import { hash } from 'bcryptjs'
+import express from 'express'
+import { api, apiErrors } from '../api.ts'
+import { database } from '../database.ts'
+import { getActivityPreferences, saveActivityPreferences } from '../patient-settings.ts'
+import { listResource } from '../patient-resources.ts'
+import type { AgentCall } from '../agent-provider.ts'
+
+const patientId = '20000000-0000-4000-8000-000000000001'
+const isolated = process.env.AGENT_TEST_DATABASE === 'true'
+
+test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { skip: !isolated }, async t => {
+  process.env.AGENT_SYNTHETIC_DEMO = 'true'
+  process.env.GEMINI_API_KEY = 'integration-fixture'
+  const app = express()
+  app.use('/api', express.json(), api)
+  app.use(apiErrors)
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const origin = `http://127.0.0.1:${address.port}`
+  const path = `/patients/${patientId}/agent`
+  const prefix = `Agent test ${randomBytes(5).toString('hex')}`
+  const users: string[] = []
+  let calls: AgentCall[] = []
+  let providerCalls = 0
+  const original = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(input)
+    if (url.origin === origin) return original(input, init)
+    assert.equal(url.origin, 'https://generativelanguage.googleapis.com')
+    providerCalls++
+    const body = JSON.parse(String(init?.body))
+    assert(!JSON.stringify(body).includes(patientId))
+    const first = body.contents.length === 1
+    if (!first) {
+      assert(body.contents.at(-1).parts.every((part: any) => Object.keys(part.functionResponse.response).join() === 'status'))
+    }
+    return Response.json({ candidates: [{ content: { role: 'model',
+      parts: first ? calls.map(({ name, args }) => ({ functionCall: { name, args } })) : [{ text: 'Done.' }],
+    } }] })
+  })
+
+  t.after(async () => {
+    server.close()
+    for (const table of ['routines', 'reminders', 'stories']) {
+      await database.query(`DELETE FROM ${table} WHERE patient_id=$1 AND title LIKE $2`, [patientId, prefix + '%'])
+    }
+    await database.query('DELETE FROM family_photos WHERE patient_id=$1 AND caption LIKE $2', [patientId, prefix + '%'])
+    await database.query('DELETE FROM family_members WHERE patient_id=$1 AND name LIKE $2', [patientId, prefix + '%'])
+    await database.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [users])
+    await database.end()
+  })
+
+  async function request(url: string, status: number, cookie?: string, body?: object) {
+    const response = await fetch(origin + '/api' + url, {
+      method: body ? 'POST' : 'GET',
+      headers: { ...(cookie && { Cookie: cookie }), ...(body && { Origin: origin, 'Content-Type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+    })
+    const payload = response.status === 204 ? undefined : await response.json()
+    assert.equal(response.status, status, JSON.stringify({ url, payload }))
+    return { data: payload?.data, cookie: response.headers.get('set-cookie')?.split(';')[0] }
+  }
+  async function staff(assigned: boolean) {
+    const email = `${randomBytes(8).toString('hex')}@example.com`
+    const password = randomBytes(18).toString('hex')
+    const { rows: [{ id }] } = await database.query(
+      "INSERT INTO users (role,name,email,password_hash) VALUES ('caregiver','Synthetic agent test',$1,$2) RETURNING id",
+      [email, await hash(password, 12)],
+    )
+    users.push(id)
+    if (assigned) await database.query('INSERT INTO caregiver_patient_assignments (caregiver_id,patient_id) VALUES ($1,$2)', [id, patientId])
+    return (await request('/auth/login', 200, undefined, { role: 'caregiver', email, password })).cookie
+  }
+  const caregiver = await staff(true)
+  const unassigned = await staff(false)
+  const patientPreview = await staff(true)
+  assert.equal(await request(path + '/caregiver', 200, caregiver).then(response => response.data.available), true)
+  await request(path + '/caregiver/turn', 401, undefined, { utterance: 'test' })
+  await request(path + '/caregiver/turn', 404, unassigned, { utterance: 'test' })
+  assert.equal(providerCalls, 0)
+
+  function turn(cookie: string | undefined, role: string, utterance: string, ...requested: AgentCall[]) {
+    calls = requested
+    return request(path + `/${role}/turn`, 200, cookie, { utterance, language: "English" }).then(response => response.data)
+  }
+  const change = (args: AgentCall['args']) => ({ name: 'schedule_change', args })
+  const base = { resource: 'routines', operation: 'create', title: prefix + ' Breakfast', time: '08:00', recurrence: 'daily' }
+  const breakfast = await turn(caregiver, 'caregiver', 'Add breakfast at 8 AM every day.', change(base))
+  assert.deepEqual(breakfast.outcomes[0].rows, [base.title + ' · 08:00 · daily'])
+  const duplicate = await turn(caregiver, 'caregiver', 'Add breakfast at 8 AM every day.', change(base))
+  assert.equal(duplicate.outcomes[0].changed, false)
+
+  const walk = { resource: 'reminders', operation: 'create', title: prefix + ' Walk' }
+  const missing = await turn(caregiver, 'caregiver', 'Add a walk reminder.', change(walk))
+  assert.match(missing.replyText, /What time/)
+  const recurrence = await turn(caregiver, 'caregiver', '6 in the evening.', change({ operation: 'correct', time: '18:00' }))
+  assert.match(recurrence.replyText, /every day/)
+  const daily = await turn(caregiver, 'caregiver', 'Every day.', change({ operation: 'correct', recurrence: 'daily' }))
+  assert.match(daily.outcomes[0].rows[0], /18:00 · daily/)
+  const corrected = await turn(caregiver, 'caregiver', 'Actually 6:30 instead.', change({ operation: 'correct', time: '18:30' }))
+  assert.match(corrected.outcomes[0].rows[0], /18:30/)
+  const matchingWalks = () => listResource('reminders', patientId).then(rows => rows.filter(row => row.title === walk.title))
+  assert.equal((await matchingWalks()).length, 1)
+
+  const partial = await turn(caregiver, 'caregiver', 'Tomorrow add lunch at 1 PM; move breakfast to 8:30 AM.', change({
+    ...base, title: prefix + ' Lunch', time: '13:00', date: 'tomorrow', recurrence: 'once',
+  }), change({ resource: 'routines', operation: 'update', title: base.title, time: '08:30' }), change({ ...base, patientId: 'spoofed-scope' }))
+  assert.deepEqual(partial.outcomes.map((item: any) => item.status), ['success', 'success', 'failed'])
+  const tomorrow = await turn(caregiver, 'caregiver', 'What is scheduled tomorrow?', { name: 'read_schedule', args: { day: 'tomorrow' } })
+  assert(tomorrow.outcomes[0].rows.some((row: string) => row.includes(prefix + ' Lunch')))
+  const propose = await turn(caregiver, 'caregiver', 'Delete the walk reminder.', { name: 'delete_record', args: { resource: 'reminders', target: walk.title } })
+  assert.equal(propose.interactionState, 'confirmation_required')
+  assert.equal((await matchingWalks()).length, 1)
+  await request(path + '/caregiver/confirm', 409, caregiver, { id: '20000000-0000-4000-8000-000000000099' })
+  await request(path + '/caregiver/confirm', 200, caregiver, { id: propose.pendingConfirmation.id })
+  assert.equal((await matchingWalks()).length, 0)
+  await request(path + '/caregiver/confirm', 409, caregiver, { id: propose.pendingConfirmation.id })
+
+  const editor = await staff(true)
+  const queued = await turn(editor, 'caregiver', 'Add breakfast at 8, tea at 4 and a walk at 6 every day.',
+    ...['Breakfast', 'Tea', 'Evening walk'].map(title => change({ ...base, title: prefix + ' Queued ' + title, time: undefined })))
+  assert.match(queued.replyText, /Queued Breakfast/)
+  assert(queued.outcomes.every((item: { status: string }) => item.status === 'clarification'))
+  const tea = await turn(editor, 'caregiver', '8 AM.', change({ operation: 'correct', time: '08:00' }))
+  assert.match(tea.replyText, /Queued Tea/)
+  const eveningWalk = await turn(editor, 'caregiver', '4 PM.', change({ operation: 'correct', time: '16:00' }))
+  assert.match(eveningWalk.replyText, /Queued Evening walk/)
+  const allSaved = await turn(editor, 'caregiver', '6 PM.', change({ operation: 'correct', time: '18:00' }))
+  assert.equal(allSaved.interactionState, 'success')
+
+  const stale = await turn(editor, 'caregiver', 'Delete breakfast.', { name: 'delete_record', args: { resource: 'routines', target: base.title } })
+  const now = Date.now
+  const clock = t.mock.method(Date, 'now', () => now() + 100_000)
+  try {
+    await request(path + '/caregiver/confirm', 409, editor, { id: stale.pendingConfirmation.id })
+  } finally { clock.mock.restore() }
+  assert((await listResource('routines', patientId)).some(row => row.title === base.title))
+
+  const records = await staff(true)
+  async function writeWithConfirmation(utterance: string, call: AgentCall) {
+    const proposed = await turn(records, 'caregiver', utterance, call)
+    assert.equal(proposed.interactionState, 'confirmation_required')
+    return (await request(path + '/caregiver/confirm', 200, records, { id: proposed.pendingConfirmation.id })).data
+  }
+  const name = prefix + ' Family'
+  const familySaved = await writeWithConfirmation('Create this fictional family member.', { name: 'save_record', args: {
+    resource: 'family', fields: { name, relationship: 'Sibling' },
+  } })
+  assert(familySaved.outcomes[0].rows[0].includes(name))
+  const photo = await writeWithConfirmation('Link this fictional photo entry.', { name: 'save_record', args: {
+    resource: 'photos', fields: { album: 'Family', caption: prefix + ' Photo', familyMember: name },
+  } })
+  assert.equal(photo.interactionState, 'success')
+  const familyRow = (await listResource('family', patientId)).find(row => row.name === name)
+  assert.equal((await listResource('photos', patientId)).find(row => row.caption === prefix + ' Photo').familyMemberId, familyRow.id)
+  await writeWithConfirmation('Save this story.', { name: 'save_record', args: {
+    resource: 'stories', fields: { title: prefix + ' Story', category: 'Everyday Life', content: 'A little cup sat on a wooden table.', language: 'English' },
+  } })
+  const stories = await turn(records, 'caregiver', 'List stories.', { name: 'list_records', args: { resource: 'stories' } })
+  assert(stories.outcomes[0].rows.some((row: string) => row.includes(prefix + ' Story')))
+  const language = await writeWithConfirmation('Change her language to Tamil.', { name: 'set_profile', args: { language: 'Tamil' } })
+  assert.deepEqual(language.outcomes[0].rows, ['Tamil'])
+  const nav = await turn(records, 'caregiver', 'Open routines.', { name: 'open_page', args: { page: 'routines' } })
+  assert.equal(nav.navigationEvent.target, 'routines')
+
+  const settingsEditor = await staff(true)
+  const currentActivity = await getActivityPreferences(patientId)
+  const favorite = currentActivity.favorites.pictures !== true
+  try {
+    const activity = await turn(settingsEditor, 'caregiver', 'Change the picture matching preference.', {
+      name: 'set_activity', args: { activity: 'pictures', favorite },
+    })
+    await request(path + '/caregiver/confirm', 200, settingsEditor, { id: activity.pendingConfirmation.id })
+    assert.equal((await getActivityPreferences(patientId)).favorites.pictures, favorite)
+  } finally {
+    await saveActivityPreferences(patientId, currentActivity)
+  }
+  const unknown = await turn(settingsEditor, 'caregiver', 'Delete that story.', { name: 'delete_record',
+    args: { resource: 'stories', target: '60000000-0000-4000-8000-000000000099' },
+  })
+  assert.equal(unknown.outcomes[0].status, 'failed')
+  assert.equal(unknown.pendingConfirmation, undefined)
+
+  const pictures = await turn(patientPreview, 'patient', "Let's play with pictures.", { name: 'launch_activity', args: { activity: 'pictures' } })
+  assert.deepEqual(pictures.navigationEvent, { kind: 'activity', target: 'pictures' })
+  const anyActivity = await turn(patientPreview, 'patient', 'I want to play a game.', { name: 'launch_activity', args: {} })
+  assert.equal(anyActivity.navigationEvent.kind, 'activity')
+  const companion = await turn(patientPreview, 'patient', 'I want to talk.', { name: 'open_page', args: { page: 'companion' } })
+  assert.equal(companion.navigationEvent.target, 'companion')
+  const story = await turn(patientPreview, 'patient', 'Tell me a story.', { name: 'launch_story', args: {} })
+  const another = await turn(patientPreview, 'patient', 'Another story.', { name: 'launch_story', args: { another: true } })
+  assert.equal(another.navigationEvent.kind, 'story')
+  assert.notEqual(another.navigationEvent.target, story.navigationEvent.target)
+  const family = await turn(patientPreview, 'patient', 'Show me my family.', { name: 'open_page', args: { page: 'family' } })
+  assert.deepEqual(family.navigationEvent, { kind: 'page', target: 'family' })
+  const next = await turn(patientPreview, 'patient', 'What should I do now?', { name: 'read_schedule', args: { day: 'next' } })
+  assert.match(next.replyText, /schedule/)
+  const blocked = await turn(patientPreview, 'patient', 'delete something', { name: 'delete_record', args: { resource: 'routines', target: base.title } })
+  assert.equal(blocked.outcomes[0].status, 'failed')
+  const stopped = await turn(patientPreview, 'patient', 'Stop.')
+  assert.equal(stopped.interactionState, 'cancelled')
+})

@@ -4,6 +4,10 @@ A voice-first companion for older adults. Built with React, TypeScript, Vite, Ta
 
 The [demo runbook](docs/demo.md) includes the 4-minute walkthrough, verification results, and remaining limitations.
 
+## AI agent
+
+Open the caregiver overview or the assigned Patient Mode preview to use the role-aware Gemini agent. Follow the [agent setup and test guide](docs/agent.md) for the server-only keys, supported actions, and fictional-data requirement.
+
 ## Run locally
 
 Use Node.js 22.12 or later.

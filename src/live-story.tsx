@@ -10,10 +10,11 @@ import { startRecording, type VoiceRecording } from './voice-recording'
 type Phase = 'Ready' | 'Loading story' | 'Speaking' | 'Paused' | 'Finished' | 'Allow microphone' | 'Listening' | 'Discussing' | 'Error'
 const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Kannada: 'kn', Telugu: 'te', Malayalam: 'ml' }
 
-export function LiveStory({ story, patientId, gentle, onPlay }: {
+export function LiveStory({ story, patientId, gentle, onPlay, autoStart }: {
   story: Story
   patientId: string
   gentle: boolean
+  autoStart: boolean
   onPlay: (story: Story) => void
 }) {
   const { language, t } = usePatientLanguage()
@@ -103,6 +104,10 @@ export function LiveStory({ story, patientId, gentle, onPlay }: {
     }
     void playSection(index)
   }
+
+  useLayoutEffect(() => {
+    if (autoStart && !mismatch) startStory(0)
+  }, [])
 
   async function resume() {
     if (!narration.isPlaying()) {

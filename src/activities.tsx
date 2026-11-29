@@ -4,7 +4,7 @@ import type { CatalogEntry } from './api-data'
 import { usePatientLanguage } from './patient-language'
 import { VoiceAnswer, VoicePreview } from './patient-voice'
 import { useEffect, useRef, useState } from 'react'
-import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import {
   activities, activityCategories, defaultActivitySettings, matchingDeck, recallPrompts,
   type ActivityId, type ActivityPlay, type ActivitySettings,
@@ -232,10 +232,11 @@ function Recall({ settings, onFinish }: { settings: ActivitySettings; onFinish: 
   </>
 }
 
-function ActivitySession({ activity, settings, onPlay, patientId, gentle }: {
+function ActivitySession({ activity, settings, onPlay, patientId, gentle, autoStart }: {
   activity: ActivityOption
   patientId?: string
   gentle: boolean
+  autoStart: boolean
   settings: ActivitySettings
   onPlay: (activity: ActivityId) => void
 }) {
@@ -246,6 +247,14 @@ function ActivitySession({ activity, settings, onPlay, patientId, gentle }: {
   const [choices, setChoices] = useState(false)
   const live = patientId && available && !choices
   const panelTitle = useRef<HTMLHeadingElement>(null)
+  const launched = useRef(false)
+  useEffect(() => {
+    if (autoStart && available === false && !launched.current) {
+      launched.current = true
+      setChoices(true)
+      start()
+    }
+  }, [autoStart, available])
   useEffect(() => {
     if (phase !== 'ready') panelTitle.current?.focus()
   }, [phase])
@@ -266,7 +275,7 @@ function ActivitySession({ activity, settings, onPlay, patientId, gentle }: {
     <Card className="panel activity-panel">
       <h2 ref={panelTitle} tabIndex={-1}>{phase === 'ready' ? 'Ready when you are' : phase === 'finished' ? 'Thank you for playing' : 'Take your time'}</h2>
       {live && phase !== 'finished' && <LiveActivity activity={activity.id} patientId={patientId} gentle={gentle}
-        onStart={start} onFinish={finish} useChoices={() => setChoices(true)} />}
+        autoStart={autoStart && !launched.current} onStart={() => { launched.current = true; start() }} onFinish={finish} useChoices={() => setChoices(true)} />}
       {!live && phase === 'ready' && <button type="button" className="button" onClick={() => { setChoices(true); start() }}>{t('Start activity')}</button>}
       {!live && phase === 'playing' && <div className="activity-play" key={round}>
         {activity.id === 'pictures' && <Pictures settings={settings} onFinish={finish} />}
@@ -289,7 +298,9 @@ export function PatientActivity({ settings, onPlay, catalog, patientId, gentle =
   onPlay: (activity: ActivityId) => void
 }) {
   const { activityId } = useParams()
+  const location = useLocation()
+  const navigation = useNavigationType()
   const activity = playableActivities(catalog).find(entry => entry.id === activityId)
   if (!activity || settings.enabled[activity.id] === false) return <Navigate to="/patient/activities" replace />
-  return <ActivitySession key={`${patientId ?? 'demo'}-${activity.id}`} patientId={patientId} gentle={gentle} activity={activity} settings={settings} onPlay={onPlay} />
+  return <ActivitySession key={`${patientId ?? 'demo'}-${activity.id}-${location.key}`} autoStart={navigation !== 'POP' && location.state?.agentLaunch === true} patientId={patientId} gentle={gentle} activity={activity} settings={settings} onPlay={onPlay} />
 }

@@ -1,3 +1,4 @@
+import { CaregiverAgent, PatientAgent } from './agent'
 import { StaffGate, StaffLogin, useStaffSession } from './staff-auth'
 import { useApiData } from './api-data'
 import { useEffect, useRef, useState } from 'react'
@@ -183,7 +184,8 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
       <Route path="/caregiver" element={<StaffGate role="caregiver" session={session}>
         <Workspace role="caregiver" sections={caregiverSections} {...workspaceProps} />
       </StaffGate>}>
-        <Route index element={<CaregiverOverview caregiver={session.user ?? undefined} patients={patients} />} />
+        <Route index element={<CaregiverOverview caregiver={session.user ?? undefined} patients={patients}
+          agent={<CaregiverAgent patients={patients} refresh={api.refreshPatient} expire={session.expire} />} />} />
         <Route path="profile" element={<PatientProfile patients={patients} connected onSave={api.saveProfile} />} />
         <Route path="family" element={<CaregiverFamily patients={patients} families={caregiverFamilies} connected onChange={api.saveFamily} />} />
         {(['routines', 'reminders'] as const).map(kind => <Route key={kind} path={kind}
@@ -194,7 +196,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
         {caregiverSections.filter(section => section.path === 'settings').map(section => <Route key={section.path} path={section.path}
           element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
-      <Route path="/patient" element={<PatientLayout availability={isCaregiver ? blocked : undefined} onRetry={api.retry} reducedMotion={connectedPatient?.profile?.reducedAnimation} />}>
+      <Route path="/patient" element={<PatientLayout availability={isCaregiver ? blocked : undefined} onRetry={api.retry} reducedMotion={connectedPatient?.profile?.reducedAnimation} agent={connectedPatient && <PatientAgent patient={connectedPatient} expire={session.expire} />} />}>
         <Route index element={<Patient />} />
         <Route path="companion" element={<VoiceCompanion key={connectedPatient?.id ?? 'guest'} patient={demoPatient} connectedPatient={connectedPatient} />} />
         <Route path="activities" element={<PatientActivities catalog={connectedPatient ? data?.catalog : undefined} settings={patientActivities} />} />

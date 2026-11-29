@@ -13,10 +13,11 @@ const pictures = {
   objects: [['☕'], ['☂️']],
 }
 
-export function LiveActivity({ activity, patientId, gentle, onStart, onFinish, useChoices }: {
+export function LiveActivity({ activity, patientId, gentle, onStart, onFinish, useChoices, autoStart }: {
   activity: VoiceActivityId
   patientId: string
   gentle: boolean
+  autoStart: boolean
   onStart: () => void
   onFinish: () => void
   useChoices: () => void
@@ -87,6 +88,13 @@ export function LiveActivity({ activity, patientId, gentle, onStart, onFinish, u
     cache.current = null
     void speakPrompt(index)
   }
+
+  useEffect(() => {
+    if (autoStart) {
+      onStart()
+      enter(0)
+    }
+  }, [])
 
   async function finishRecording(index: number) {
     const recording = recorder.current

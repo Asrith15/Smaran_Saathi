@@ -1,3 +1,4 @@
+import { clearAgentSession } from './agent-session.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { compare, hash } from 'bcryptjs'
 import { Router, type Request, type RequestHandler } from 'express'
@@ -50,6 +51,7 @@ export function requireStaff(role?: Staff['role']): RequestHandler {
     if (!user) throw new ApiError(401, 'Please sign in to continue.')
     if (role && user.role !== role) throw new ApiError(403, 'You do not have access to this workspace.')
     res.locals.user = user
+    res.locals.sessionId = sessionToken(req)
     next()
   }
 }
@@ -99,6 +101,7 @@ auth.post('/login', limitLogin, async (req, res) => {
   `, [digest(token), user.id, expires, current ?? null, user.password_hash])
   if (!rowCount) throw new ApiError(401, message)
 
+  if (current) clearAgentSession(current)
   res.cookie(cookieName, token, { ...cookieOptions, maxAge: lifetime })
   const { password_hash: _password, ...profile } = user
   res.json({ data: profile })
@@ -108,6 +111,9 @@ auth.get('/session', requireStaff(), (_req, res) => res.json({ data: res.locals.
 
 auth.post('/logout', async (req, res) => {
   const token = sessionToken(req)
-  if (token) await database.query('DELETE FROM staff_sessions WHERE token_hash=$1', [token])
+  if (token) {
+    clearAgentSession(token)
+    await database.query('DELETE FROM staff_sessions WHERE token_hash=$1', [token])
+  }
   res.clearCookie(cookieName, cookieOptions).status(204).end()
 })

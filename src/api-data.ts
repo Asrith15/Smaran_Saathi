@@ -172,6 +172,29 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
     })
   }
 
+  async function refreshPatient(id: string) {
+    if (!user || user.role !== 'caregiver') return
+    try {
+      const signal = AbortSignal.timeout(12000)
+      const [record, profile] = await Promise.all([
+        loadPatient(id, signal), request<ApiPatient>(`/patients/${id}`, undefined, signal),
+      ])
+      setState(current => current.mode === 'api' ? {
+        mode: 'api', data: {
+          ...current.data, records: { ...current.data.records, [id]: record },
+          patients: current.data.patients.map(patient => patient.id === id
+            ? { ...patient, ...profile, age: profile.age ?? undefined } : patient),
+        },
+      } : current)
+    } catch (failure) {
+      if (failure instanceof RequestError && failure.status === 401) expired.current()
+      else {
+        setReloadRequired(true)
+        setError('The agent saved changes. Reload to see the latest records.')
+      }
+    }
+  }
+
   async function adminWrite(path: string, method: string, body: unknown) {
     if (user?.role !== 'admin' || state.mode !== 'api') return false
     return perform(async () => { await request(path, { method, body }) }, async () => {
@@ -180,7 +203,7 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
   }
 
   return {
-    state, pending, error, reloadRequired,
+    state, pending, error, reloadRequired, refreshPatient,
     retry: () => { setState({ mode: 'loading' }); setAttempt(current => current + 1) },
     saveCaregiver: (person: Caregiver, password?: string) => adminWrite(
       person.id ? `/admin/caregivers/${person.id}` : '/admin/caregivers', person.id ? 'PUT' : 'POST', { ...person, password },
