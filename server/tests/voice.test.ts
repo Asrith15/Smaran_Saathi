@@ -4,6 +4,7 @@ import test from 'node:test'
 import express from 'express'
 import { activityPrompts } from '../activity-prompts.ts'
 import { storyLanguageNotice, storySections } from '../story-sections.ts'
+import { groundedFamilyReply } from '../family-voice.ts'
 import { database } from '../database.ts'
 import { apiErrors } from '../api.ts'
 import { checkClip, maxClipSize, readReply, voices } from '../sarvam-voice.ts'
@@ -56,6 +57,14 @@ test('splits long story content without dropping words or breaking normal graphe
   assert.deepEqual(joined.map(chunk => Array.from(chunk).length), [900, 100])
 })
 
+test('family answering rejects invented values and partial sentences', () => {
+  const facts = { name: 'Kavitha', details: 'Kavitha does not live in Chennai. She likes roses.' }
+  assert.equal(groundedFamilyReply('{"field":"name","quote":"Kavitha"}', facts, 'English'), 'Name: Kavitha')
+  assert.equal(groundedFamilyReply('{"field":"details","quote":"She likes roses."}', facts, 'English'), 'Caregiver notes: She likes roses.')
+  assert.equal(groundedFamilyReply('{"field":"details","quote":"live in Chennai."}', facts, 'English'), 'I don’t have that information here.')
+  assert.equal(groundedFamilyReply('{"field":"name","quote":"Arjun"}', facts, 'English'), 'I don’t have that information here.')
+})
+
 test('voice endpoints use safe configuration, provider contracts and text fallback', async t => {
   const realFetch = globalThis.fetch
   const app = express()
@@ -86,11 +95,22 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   let allowedActivity = true
   let activeActivity = false
   let activeStory = false
+  let activeFamily = false
+  let photo = false
+  let allowFamily = true
+  let familySelection = '{"field":"name","quote":"Kavitha"}'
+  const familyId = '30000000-0000-4000-8000-000000000001'
   let allowedStory = true
   const storyId = '60000000-0000-4000-8000-000000000001'
   const sourceText = 'ஒரு மல்லிகைப் பூ மலர்ந்தது.'
   let storyLanguage = 'Tamil'
   t.mock.method(database, 'query', async (_sql, params) => {
+    if (activeFamily) {
+      assert.deepEqual(params, ['fixture-patient', familyId])
+      assert.match(_sql, /patient_id = \$1 AND id = \$2/)
+      assert.doesNotMatch(_sql, /storage_ref|family_member_id/)
+      return { rows: allowFamily ? [photo ? { caption: 'A garden', photoDetails: '' } : { name: 'Kavitha', relationship: 'Daughter' }] : [] }
+    }
     if (activeStory) {
       assert.deepEqual(params, ['fixture-patient', storyId])
       assert.match(_sql, /s\.enabled/)
@@ -121,6 +141,11 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     const body = JSON.parse(String(init?.body))
     if (path === '/v1/chat/completions') {
       assert.equal(body.model, 'sarvam-105b-conversations')
+      if (activeFamily) {
+        assert.deepEqual(JSON.parse(body.messages[1].content), { question: speech, saved: { name: 'Kavitha', relationship: 'Daughter' } })
+        assert.match(body.messages[0].content, /Never infer identity/)
+        return Response.json({ choices: [{ message: { content: familySelection } }] })
+      }
       assert.deepEqual(JSON.parse(body.messages[1].content), activeStory ? { transcript: speech, storyExcerpt: sourceText } : activeActivity
         ? { transcript: speech, activityPrompt: activityPrompts.Tamil.objects[0] }
         : { transcript: speech, preferredName: 'Sample' })
@@ -132,7 +157,9 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     assert.equal(body.language_code, 'ta-IN')
     assert.equal(body.speaker, 'gokul_ta_narration')
     if (body.output_audio_codec === 'mp3') {
-      assert.equal(body.text, storyLanguage === 'Tamil' ? sourceText : storyLanguageNotice.Tamil)
+      assert.equal(body.text, activeFamily
+        ? photo ? 'படக் குறிப்பு: A garden' : 'பெயர்: Kavitha\nஉறவு: Daughter'
+        : storyLanguage === 'Tamil' ? sourceText : storyLanguageNotice.Tamil)
       const mp3 = Buffer.alloc(128)
       mp3.write('ID3')
       return Response.json({ audios: [mp3.toString('base64')] })
@@ -236,5 +263,31 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const discussion = (await (await discuss()).json()).data
   assert.deepEqual(Object.keys(discussion).sort(), ['audio', 'reply'])
   assert.equal(discussion.reply, 'வணக்கம்!')
+
+
+  currentUser = 'family-fixture'
+  activeStory = false
+  activeFamily = true
+  const readFamily = () => realFetch(`${url}/family-details`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ familyType: photo ? 'photo' : 'member', familyId, language: 'Tamil', pace: 'gentle', text: 'unsaved content' }),
+  })
+  const askFamily = () => turn(clip(), `?language=Tamil&familyId=${familyId}&familyType=member`)
+  allowFamily = false
+  const beforeFamily = methods.length
+  assert.equal((await readFamily()).status, 404)
+  assert.equal((await askFamily()).status, 404)
+  assert.equal(methods.length, beforeFamily)
+  allowFamily = true
+  assert.equal((await (await readFamily()).json()).data.reply, 'பெயர்: Kavitha\nஉறவு: Daughter')
+  photo = true
+  assert.equal((await (await readFamily()).json()).data.reply, 'படக் குறிப்பு: A garden')
+  photo = false
+  speech = 'அவர் பெயர் என்ன?'
+  const grounded = (await (await askFamily()).json()).data
+  assert.deepEqual(Object.keys(grounded).sort(), ['audio', 'reply'])
+  assert.equal(grounded.reply, 'பெயர்: Kavitha')
+  familySelection = '{"field":"name","quote":"Not saved"}'
+  assert.equal((await (await askFamily()).json()).data.reply, 'அந்தத் தகவல் என்னிடம் இல்லை.')
 
 })

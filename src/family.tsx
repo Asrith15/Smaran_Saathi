@@ -1,3 +1,5 @@
+import { LiveFamilyVoice, type FamilyVoiceSelection } from './live-family-voice'
+import { usePatientVoice } from './voice-client'
 import { usePatientLanguage } from './patient-language'
 import { VoiceAnswer, VoicePreview } from './patient-voice'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -251,8 +253,17 @@ export function CaregiverFamily({ patients, families, onChange, connected }: {
   </>
 }
 
-export function PatientFamily({ family }: { family: FamilyCollection }) {
+export function PatientFamily({ family, patientId, gentle = false }: { family: FamilyCollection; patientId?: string; gentle?: boolean }) {
   const { t } = usePatientLanguage()
+  const available = usePatientVoice(patientId)
+  const [selected, setSelected] = useState<FamilyVoiceSelection>()
+  function voice(entry: FamilyVoiceSelection, name: string) {
+    return patientId && available && (selected?.type === entry.type && selected.id === entry.id
+      ? <LiveFamilyVoice key={`${entry.type}-${entry.id}`} entry={entry} patientId={patientId} gentle={gentle} close={() => setSelected(undefined)} />
+      : <button className="button" type="button" onClick={() => setSelected(entry)}>
+        {t('Open voice details')}<span className="sr-only"> {name}</span>
+      </button>)
+  }
   return <main className="container patient-family">
     <Brand />
     <PageHeader title={t('My family')} description={t('Your family members and their photos.')} />
@@ -260,8 +271,10 @@ export function PatientFamily({ family }: { family: FamilyCollection }) {
       <Photo file={member.photo} />
       <MemberInfo member={member} simple />
       <div className="family-card-content patient-voice-stack">
-        <VoicePreview label="Hear family details" text={[member.name, member.relationship, member.preferredName, member.description, member.details].filter(Boolean).join(' · ')} />
-        <VoiceAnswer label="Ask about this person" response={() => [member.name, member.relationship, member.details || member.description || 'No other details are available.'].filter(Boolean).join(' · ')} />
+        {available ? voice({ type: 'member', id: member.id }, member.name) : available === false && <>
+          <VoicePreview label="Hear family details" text={[member.name, member.relationship, member.preferredName, member.description, member.details].filter(Boolean).join(' · ')} />
+          <VoiceAnswer label="Ask about this person" response={() => [member.name, member.relationship, member.details || member.description || 'No other details are available.'].filter(Boolean).join(' · ')} />
+        </>}
       </div>
     </li>)}</ul> : <Card><p>There are no family members to show.</p></Card>}
     {family.photos.length > 0 && <section className="family-section" aria-label="Photo albums">
@@ -271,8 +284,10 @@ export function PatientFamily({ family }: { family: FamilyCollection }) {
         <div className="family-card-content patient-voice-stack">
           <h3>{photo.caption || 'Caption not provided'}</h3>
           {photo.details && <p>{photo.details}</p>}
-          <VoicePreview label="Hear photo details" text={[photo.caption, photo.details].filter(Boolean).join(' · ') || 'Photo details are unavailable.'} />
-          <VoiceAnswer label="Ask about this photo" response={() => photo.details || photo.caption || 'Photo details are unavailable.'} />
+          {available ? voice({ type: 'photo', id: photo.id }, photo.caption || 'photo') : available === false && <>
+            <VoicePreview label="Hear photo details" text={[photo.caption, photo.details].filter(Boolean).join(' · ') || 'Photo details are unavailable.'} />
+            <VoiceAnswer label="Ask about this photo" response={() => photo.details || photo.caption || 'Photo details are unavailable.'} />
+          </>}
         </div>
       </li>)}</ul>
     </section>}

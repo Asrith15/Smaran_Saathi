@@ -2,10 +2,11 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { raw, Router, type RequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { ApiError, choice, integer, object, uuid } from './api-validation.ts'
-import { checkClip, maxClipSize, replyTo, sarvamKey, synthesize, transcribe, voices, voicePaces, type VoiceLanguage, type VoicePace } from './sarvam-voice.ts'
+import { checkClip, maxClipSize, replyAboutFamily, replyTo, sarvamKey, synthesize, transcribe, voices, voicePaces, type VoiceLanguage, type VoicePace } from './sarvam-voice.ts'
 
 import { activityPrompts, voiceActivityIds, type VoiceActivityId } from './activity-prompts.ts'
 import { storyLanguageNotice, storySections } from './story-sections.ts'
+import { factsForVoice, familyReadout } from './family-voice.ts'
 import { database } from './database.ts'
 
 export const voiceApi = Router()
@@ -110,15 +111,39 @@ voiceApi.post('/story-narration', narrationLimit, useVoice(async (req, res, key,
   if (!res.destroyed) res.json({ data: { audio, unavailable } })
 }))
 
+voiceApi.post('/family-details', limit, useVoice(async (req, res, key, signal) => {
+  const body = object(req.body)
+  const language = choice(body, 'language', Object.keys(voices)) as VoiceLanguage
+  const pace = choice(body, 'pace', Object.keys(voicePaces)) as VoicePace
+  const facts = await factsForVoice(res.locals.patientId, body)
+  const reply = familyReadout(facts, language)
+  const audio = await synthesize(reply, language, pace, key, signal, 'mp3').catch(() => null)
+  if (!res.destroyed) res.json({ data: { reply, audio } })
+}))
+
 voiceApi.post('/turn', limit, raw({ type: 'audio/wav', limit: maxClipSize, inflate: false }), useVoice(async (req, res, key, signal) => {
   if (!req.is('audio/wav')) throw new ApiError(415, 'Send an audio/wav recording.')
   const language = choice(req.query, 'language', Object.keys(voices)) as VoiceLanguage
   const pace = req.query.pace === undefined ? 'normal' : choice(req.query, 'pace', Object.keys(voicePaces)) as VoicePace
   const clip = checkClip(req.body)
+  const wantsFamily = req.query.familyId !== undefined || req.query.familyType !== undefined
+  if ([wantsFamily, req.query.activity !== undefined, req.query.storyId !== undefined].filter(Boolean).length > 1) {
+    throw new ApiError(400, 'Choose one voice context.')
+  }
+  if (wantsFamily) {
+    const facts = await factsForVoice(res.locals.patientId, req.query)
+    const question = await transcribe(clip, language, key, signal).catch(error => {
+      if (error instanceof ApiError && error.status === 422) return ''
+      throw error
+    })
+    const reply = await replyAboutFamily(question, facts, language, key, signal)
+    const audio = await synthesize(reply, language, pace, key, signal).catch(() => null)
+    if (!res.destroyed) res.json({ data: { reply, audio } })
+    return
+  }
   const activity = req.query.activity === undefined ? undefined : await getActivityPrompt({
     activity: req.query.activity, round: typeof req.query.round === 'string' && /^[01]$/.test(req.query.round) ? Number(req.query.round) : NaN,
   }, language, res.locals.patientId)
-  if (activity && req.query.storyId !== undefined) throw new ApiError(400, 'Choose one voice context.')
   let context: Parameters<typeof replyTo>[5] = activity
   if (req.query.storyId !== undefined) {
     const story = await storyForVoice(res.locals.patientId, req.query.storyId)

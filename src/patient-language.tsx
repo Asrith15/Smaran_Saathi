@@ -47,6 +47,8 @@ const tamil: Record<string, string> = {
   'Hear the prompt': 'கேள்வியைக் கேளுங்கள்', 'Try a voice answer': 'குரல் பதிலை முயற்சி செய்யுங்கள்',
   'Use sample response': 'மாதிரிப் பதிலைப் பயன்படுத்துங்கள்',
   'Ask about this story': 'இந்தக் கதையைப் பற்றிக் கேளுங்கள்',
+  'Family voice': 'குடும்பக் குரல்', 'Open voice details': 'குரல் விவரங்களைத் திறக்கவும்',
+  'Close voice details': 'குரல் விவரங்களை மூடுங்கள்', 'Read voice response': 'குரல் பதிலைப் படியுங்கள்',
   'Hear family details': 'குடும்ப விவரங்களைக் கேளுங்கள்', 'Ask about this person': 'இவரைப் பற்றிக் கேளுங்கள்',
   'Hear photo details': 'பட விவரங்களைக் கேளுங்கள்', 'Ask about this photo': 'இந்தப் படத்தைப் பற்றிக் கேளுங்கள்',
   'Back to Patient Demo': 'நோயாளர் முகப்புக்குத் திரும்புங்கள்', 'Cancel': 'ரத்து செய்யுங்கள்',
