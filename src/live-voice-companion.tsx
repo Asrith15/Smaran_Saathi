@@ -1,3 +1,4 @@
+import { useVoicePlayback, sendRecording, type AudioData, type Turn } from './voice-client'
 import { useEffect, useRef, useState } from 'react'
 import type { DemoPatient } from './demo'
 import { RequestError, request } from './api-data'
@@ -8,25 +9,7 @@ import { DemoVoiceCompanion } from './voice-companion'
 
 type Phase = 'Ready' | 'Allow microphone' | 'Listening' | 'Thinking' | 'Speaking' | 'Error'
 type Pace = 'normal' | 'gentle' | 'slow'
-type AudioData = { mimeType: 'audio/wav'; base64: string }
-type Turn = { transcript: string; reply: string; audio: AudioData | null; replay: string }
-
 const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Telugu: 'te', Kannada: 'kn', Malayalam: 'ml' }
-
-async function sendRecording(path: string, clip: Blob, signal: AbortSignal) {
-  const response = await fetch(`/api${path}`, {
-    method: 'POST', headers: { 'Content-Type': 'audio/wav' },
-    body: clip, signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-  })
-  if (!response.ok) throw new RequestError(response.status, 'Voice request failed.')
-  return (await response.json()).data as Turn
-}
-
-function playbackUrl(audio: AudioData) {
-  const decoded = atob(audio.base64)
-  const bytes = Uint8Array.from(decoded, character => character.charCodeAt(0))
-  return URL.createObjectURL(new Blob([bytes], { type: audio.mimeType }))
-}
 
 function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: () => void }) {
   const { language, t } = usePatientLanguage()
@@ -37,21 +20,11 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
   const path = `/patients/${patient.id}/voice`
   const recording = useRef<VoiceRecording | null>(null)
   const operation = useRef<AbortController | null>(null)
-  const playing = useRef<{ media: HTMLAudioElement; url: string } | null>(null)
-
-  function releasePlayback() {
-    const current = playing.current
-    if (!current) return
-    playing.current = null
-    current.media.pause()
-    current.media.removeAttribute('src')
-    current.media.load()
-    URL.revokeObjectURL(current.url)
-  }
+  const playback = useVoicePlayback()
 
   useEffect(() => () => {
     operation.current?.abort()
-    releasePlayback()
+    playback.stop()
     recording.current = null
   }, [])
 
@@ -63,25 +36,11 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
     setFeedback('Cancelled. You can try again whenever you’re ready.')
   }
 
-  async function play(audio: AudioData) {
-    releasePlayback()
-    const url = playbackUrl(audio)
-    const media = new Audio(url)
-    playing.current = { media, url }
-    setPhase('Speaking')
-    media.onended = () => {
-      if (playing.current?.media !== media) return
-      releasePlayback()
-      setPhase('Ready')
-    }
-    const failed = () => {
-      if (playing.current?.media !== media) return
-      releasePlayback()
+  function play(audio: AudioData) {
+    return playback.play(audio, () => setPhase('Speaking'), () => setPhase('Ready'), () => {
       setPhase('Ready')
       setFeedback('Audio could not play. Tap Repeat response to try again.')
-    }
-    media.onerror = failed
-    try { await media.play() } catch { failed() }
+    })
   }
 
   async function finishRecording() {
@@ -119,7 +78,7 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
   }
 
   async function listen() {
-    if (operation.current || playing.current) return
+    if (operation.current || playback.isPlaying()) return
     const current = new AbortController()
     operation.current = current
     setFeedback('')
@@ -140,7 +99,7 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
   }
 
   async function repeat(slower = false) {
-    if (!turn || operation.current || playing.current) return
+    if (!turn || operation.current || playback.isPlaying()) return
     setFeedback('')
     if (turn.audio && !slower) {
       await play(turn.audio)
@@ -199,7 +158,7 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
         <button type="button" className="button button-secondary" disabled={!turn || !idle} onClick={() => void repeat()}>{t('Repeat response')}</button>
         <button type="button" className="button button-secondary" disabled={!turn || !idle || pace === 'slow'} onClick={() => void repeat(true)}>{t('Speak slower')}</button>
         <button type="button" className="button button-secondary" disabled={phase !== 'Speaking'} onClick={() => {
-          releasePlayback()
+          playback.stop()
           setPhase('Ready')
           setFeedback('Reply stopped.')
         }}>{t('Stop speaking')}</button>

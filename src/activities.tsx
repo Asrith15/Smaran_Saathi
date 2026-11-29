@@ -1,3 +1,4 @@
+import { LiveActivity, useActivityVoice } from './live-activities'
 import type { CatalogEntry } from './api-data'
 import { usePatientLanguage } from './patient-language'
 import { VoiceAnswer, VoicePreview } from './patient-voice'
@@ -230,20 +231,26 @@ function Recall({ settings, onFinish }: { settings: ActivitySettings; onFinish: 
   </>
 }
 
-function ActivitySession({ activity, settings, onPlay }: {
+function ActivitySession({ activity, settings, onPlay, patientId, gentle }: {
   activity: ActivityOption
+  patientId?: string
+  gentle: boolean
   settings: ActivitySettings
   onPlay: (activity: ActivityId) => void
 }) {
   const { t } = usePatientLanguage()
   const [phase, setPhase] = useState<'ready' | 'playing' | 'finished'>('ready')
   const [round, setRound] = useState(0)
+  const available = useActivityVoice(patientId)
+  const [choices, setChoices] = useState(false)
+  const live = patientId && available && !choices
   const panelTitle = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (phase !== 'ready') panelTitle.current?.focus()
   }, [phase])
 
   function finish() {
+    setChoices(false)
     setPhase('finished')
   }
   function start() {
@@ -257,27 +264,31 @@ function ActivitySession({ activity, settings, onPlay }: {
     <PageHeader title={activity.name} description={activity.description} />
     <Card className="panel activity-panel">
       <h2 ref={panelTitle} tabIndex={-1}>{phase === 'ready' ? 'Ready when you are' : phase === 'finished' ? 'Thank you for playing' : 'Take your time'}</h2>
-      {phase === 'ready' && <button type="button" className="button" onClick={start}>{t('Start activity')}</button>}
-      {phase === 'playing' && <div className="activity-play" key={round}>
+      {live && phase !== 'finished' && <LiveActivity activity={activity.id} patientId={patientId} gentle={gentle}
+        onStart={start} onFinish={finish} useChoices={() => setChoices(true)} />}
+      {!live && phase === 'ready' && <button type="button" className="button" onClick={() => { setChoices(true); start() }}>{t('Start activity')}</button>}
+      {!live && phase === 'playing' && <div className="activity-play" key={round}>
         {activity.id === 'pictures' && <Pictures settings={settings} onFinish={finish} />}
         {activity.id === 'story' && <Story onFinish={finish} />}
         {activity.id === 'objects' && <Objects onFinish={finish} />}
         {activity.id === 'recall' && <Recall settings={settings} onFinish={finish} />}
         <button type="button" className="button button-secondary" onClick={finish}>{t('Stop activity')}</button>
       </div>}
-      {phase === 'finished' && <button type="button" className="button" onClick={start}>{t('Play again')}</button>}
+      {phase === 'finished' && <button type="button" className="button" onClick={live ? () => setPhase('ready') : start}>{t('Play again')}</button>}
     </Card>
     <ButtonLink to="/patient/activities" secondary>{t('Choose an activity')}</ButtonLink>
   </main>
 }
 
-export function PatientActivity({ settings, onPlay, catalog }: {
+export function PatientActivity({ settings, onPlay, catalog, patientId, gentle = false }: {
   settings: ActivitySettings
   catalog?: CatalogEntry[]
+  patientId?: string
+  gentle?: boolean
   onPlay: (activity: ActivityId) => void
 }) {
   const { activityId } = useParams()
   const activity = playableActivities(catalog).find(entry => entry.id === activityId)
   if (!activity || settings.enabled[activity.id] === false) return <Navigate to="/patient/activities" replace />
-  return <ActivitySession key={activity.id} activity={activity} settings={settings} onPlay={onPlay} />
+  return <ActivitySession key={`${patientId ?? 'demo'}-${activity.id}`} patientId={patientId} gentle={gentle} activity={activity} settings={settings} onPlay={onPlay} />
 }

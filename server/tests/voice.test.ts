@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import test from 'node:test'
 import express from 'express'
+import { activityPrompts } from '../activity-prompts.ts'
+import { database } from '../database.ts'
 import { apiErrors } from '../api.ts'
 import { checkClip, maxClipSize, readReply, voices } from '../sarvam-voice.ts'
 import { voiceApi } from '../voice-api.ts'
@@ -70,6 +72,12 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   })
   const methods: string[] = []
   const paces: number[] = []
+  let allowedActivity = true
+  let activeActivity = false
+  t.mock.method(database, 'query', async (_sql, params) => {
+    assert.deepEqual(params, ['objects', 'fixture-patient'])
+    return { rowCount: allowedActivity ? 1 : 0 }
+  })
   let failStt = false
   let failTts = false
   let speech = 'வணக்கம்'
@@ -91,7 +99,9 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     const body = JSON.parse(String(init?.body))
     if (path === '/v1/chat/completions') {
       assert.equal(body.model, 'sarvam-105b-conversations')
-      assert.deepEqual(JSON.parse(body.messages[1].content), { transcript: speech, preferredName: 'Sample' })
+      assert.deepEqual(JSON.parse(body.messages[1].content), activeActivity
+        ? { transcript: speech, activityPrompt: activityPrompts.Tamil.objects[0] }
+        : { transcript: speech, preferredName: 'Sample' })
       assert.match(body.messages[0].content, /Never invent family identities/)
       return Response.json({ choices: [{ message: { content: '{"kind":"chat","reply":"வணக்கம்!"}' } }] })
     }
@@ -144,4 +154,32 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const health = (await (await turn()).json()).data
   assert.equal(health.reply, voices.Tamil.help)
   assert.deepEqual(methods.slice(before), ['/speech-to-text', '/text-to-speech'])
+
+  currentUser = 'activity-fixture'
+  activeActivity = true
+  failTts = false
+  speech = 'தண்ணீர்'
+  const promptBody = { activity: 'objects', round: 0, language: 'Tamil', pace: 'slow' }
+  const prompt = (body: unknown) => realFetch(`${url}/activity-prompt`, {
+    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+  })
+  const activityTurn = () => turn(clip(), '?language=Tamil&activity=objects&round=0')
+  const count = methods.length
+  assert.equal((await prompt({ ...promptBody, language: 'unsupported' })).status, 400)
+  assert.equal((await prompt({ ...promptBody, round: 2 })).status, 400)
+  allowedActivity = false
+  assert.equal((await prompt(promptBody)).status, 404)
+  assert.equal((await activityTurn()).status, 404)
+  assert.equal(methods.length, count)
+  allowedActivity = true
+  assert.equal((await prompt(promptBody)).status, 200)
+  const answered = (await (await activityTurn()).json()).data
+  assert.deepEqual(Object.keys(answered).sort(), ['audio', 'reply'])
+  assert.equal(answered.reply, 'வணக்கம்!')
+  assert.deepEqual(methods.slice(count), ['/text-to-speech', '/speech-to-text', '/v1/chat/completions', '/text-to-speech'])
+  speech = ''
+  const unclear = (await (await activityTurn()).json()).data
+  assert.equal(unclear.reply, activityPrompts.Tamil.unclear)
+  assert.equal(unclear.audio.mimeType, 'audio/wav')
+
 })

@@ -1,8 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { raw, Router, type RequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
-import { ApiError, choice, object } from './api-validation.ts'
+import { ApiError, choice, integer, object } from './api-validation.ts'
 import { checkClip, maxClipSize, replyTo, sarvamKey, synthesize, transcribe, voices, voicePaces, type VoiceLanguage, type VoicePace } from './sarvam-voice.ts'
+
+import { activityPrompts, voiceActivityIds, type VoiceActivityId } from './activity-prompts.ts'
+import { database } from './database.ts'
 
 export const voiceApi = Router()
 const signingKey = randomBytes(32)
@@ -53,19 +56,53 @@ function useVoice(operation: (req: Parameters<RequestHandler>[0], res: Parameter
   }
 }
 
+async function getActivityPrompt(body: Record<string, unknown>, language: VoiceLanguage, patient: string) {
+  const id = choice(body, 'activity', voiceActivityIds) as VoiceActivityId
+  const round = integer(body, 'round', 0, activityPrompts[language][id].length - 1)
+  const { rowCount } = await database.query(`
+    SELECT 1 FROM activities a
+    LEFT JOIN patient_activities p ON a.id=p.activity_id AND p.patient_id=$2
+    WHERE a.id=$1 AND a.enabled AND COALESCE(p.enabled, true)
+  `, [id, patient])
+  if (!rowCount) throw new ApiError(404, 'Activity is unavailable.')
+  return { prompt: activityPrompts[language][id][round], unclear: activityPrompts[language].unclear }
+}
+
 voiceApi.get('/', (_req, res) => res.json({ data: { available: !!sarvamKey() } }))
+
+voiceApi.post('/activity-prompt', limit, useVoice(async (req, res, key, signal) => {
+  const body = object(req.body)
+  const language = choice(body, 'language', Object.keys(voices)) as VoiceLanguage
+  const pace = choice(body, 'pace', Object.keys(voicePaces)) as VoicePace
+  const { prompt } = await getActivityPrompt(body, language, res.locals.patientId)
+  const audio = await synthesize(prompt, language, pace, key, signal)
+  if (!res.destroyed) res.json({ data: { audio } })
+}))
 
 voiceApi.post('/turn', limit, raw({ type: 'audio/wav', limit: maxClipSize, inflate: false }), useVoice(async (req, res, key, signal) => {
   if (!req.is('audio/wav')) throw new ApiError(415, 'Send an audio/wav recording.')
   const language = choice(req.query, 'language', Object.keys(voices)) as VoiceLanguage
   const pace = req.query.pace === undefined ? 'normal' : choice(req.query, 'pace', Object.keys(voicePaces)) as VoicePace
   const clip = checkClip(req.body)
-  const transcript = await transcribe(clip, language, key, signal)
-  const preferredName = res.locals.patient.profile?.preferredName?.slice(0, 100) || ''
-  const reply = await replyTo(transcript, language, preferredName, key, signal)
-  const replay = sign({ user: res.locals.user.id, patient: res.locals.patientId, language, reply, expires: Date.now() + 10 * 60 * 1000 })
+  const activity = req.query.activity === undefined ? undefined : await getActivityPrompt({
+    activity: req.query.activity, round: typeof req.query.round === 'string' && /^[01]$/.test(req.query.round) ? Number(req.query.round) : NaN,
+  }, language, res.locals.patientId)
+  let transcript = ''
+  try {
+    transcript = await transcribe(clip, language, key, signal)
+  } catch (error) {
+    if (!(activity && error instanceof ApiError && error.status === 422)) throw error
+  }
+  const preferredName = activity ? '' : res.locals.patient.profile?.preferredName?.slice(0, 100) || ''
+  const reply = transcript ? await replyTo(transcript, language, preferredName, key, signal, activity) : activity!.unclear
   const audio = await synthesize(reply, language, pace, key, signal).catch(() => null)
-  if (!res.destroyed) res.json({ data: { transcript, reply, audio, replay } })
+  if (res.destroyed) return
+  if (activity) {
+    res.json({ data: { reply, audio } })
+    return
+  }
+  const replay = sign({ user: res.locals.user.id, patient: res.locals.patientId, language, reply, expires: Date.now() + 10 * 60 * 1000 })
+  res.json({ data: { transcript, reply, audio, replay } })
 }))
 
 voiceApi.post('/replay', limit, useVoice(async (req, res, key, signal) => {
