@@ -314,3 +314,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 
 .staff-login-form { width: 100%; }
 .staff-sidebar-actions { display: grid; justify-items: start; gap: .7rem; }
+
+.voice-interaction button:disabled { opacity: .55; cursor: default; }
+.voice-transcript summary { min-height: 44px; display: list-item; font-weight: 800; cursor: pointer; }
+.voice-transcript summary:focus-visible { outline: 3px solid var(--color-action); outline-offset: 3px; }

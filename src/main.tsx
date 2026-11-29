@@ -17,7 +17,7 @@ import { activities, defaultActivitySettings, type ActivityId, type ActivityPlay
 import { CaregiverStories, PatientStories, PatientStory } from './stories'
 import { defaultLibrary, libraryStories, type Story, type StoryLibrary } from './story-data'
 import { PatientLayout, usePatientLanguage } from './patient-language'
-import { VoiceCompanion } from './voice-companion'
+import { VoiceCompanion } from './live-voice-companion'
 import { Workspace } from './workspace'
 import '@fontsource-variable/nunito'
 import './styles.css'
@@ -196,7 +196,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
       </Route>
       <Route path="/patient" element={<PatientLayout availability={isCaregiver ? blocked : undefined} onRetry={api.retry} />}>
         <Route index element={<Patient />} />
-        <Route path="companion" element={<VoiceCompanion patient={demoPatient} />} />
+        <Route path="companion" element={<VoiceCompanion key={connectedPatient?.id ?? 'guest'} patient={demoPatient} connectedPatient={connectedPatient} />} />
         <Route path="activities" element={<PatientActivities catalog={connectedPatient ? data?.catalog : undefined} settings={patientActivities} />} />
         <Route path="activities/:activityId" element={<PatientActivity catalog={connectedPatient ? data?.catalog : undefined} settings={patientActivities} onPlay={recordPlay} />} />
         <Route path="stories" element={<PatientStories library={patientLibrary} />} />

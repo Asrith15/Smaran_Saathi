@@ -3,6 +3,7 @@ import { adminApi } from './admin-api.ts'
 import { auth, requireStaff, verifyOrigin } from './auth.ts'
 import { database } from './database.ts'
 import { getPatient, listPatients, updatePatient } from './patients-repository.ts'
+import { voiceApi } from './voice-api.ts'
 import { patientResources } from './patient-resources.ts'
 import { ApiError, activityCategories, bool, choice, choices, ids, integer, invalid, languages, object, storyCategories, text, uuid } from './api-validation.ts'
 
@@ -123,6 +124,7 @@ patient.put('/story-preferences', async (req, res) => {
   res.json({ data: prefs })
 })
 
+patient.use('/voice', voiceApi)
 patient.use(patientResources)
 
 api.use((_req, _res, next) => next(new ApiError(404, 'API route not found.')))
@@ -131,8 +133,12 @@ export const apiErrors: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) return next(error)
   if (error instanceof ApiError) {
     res.status(error.status).json({ error: { message: error.message } })
-  } else if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large') {
-    res.status(error.type === 'entity.too.large' ? 413 : 400).json({ error: { message: 'Invalid JSON request body.' } })
+  } else if (error.type === 'entity.too.large') {
+    res.status(413).json({ error: { message: 'Request body is too large.' } })
+  } else if (error.type === 'encoding.unsupported') {
+    res.status(415).json({ error: { message: 'Unsupported request encoding.' } })
+  } else if (error.type === 'entity.parse.failed') {
+    res.status(400).json({ error: { message: 'Invalid JSON request body.' } })
   } else if (['23503', '23505', '23514', '22P02', '22021'].includes(error.code)) {
     res.status(409).json({ error: { message: 'The record conflicts with existing data or constraints.' } })
   } else {

@@ -21,9 +21,9 @@ Open the URL printed by Vite. Use `npm run build` for TypeScript checking and a 
 | `/admin/caregivers`, `/admin/patients`, `/admin/system-status` | Caregiver accounts, patient assignments, and demo service status |
 | `/caregiver/profile`, `/caregiver/{family,routines,reminders,activities,stories,settings}` | Editable patient profiles, preferences, family members, photo albums, routines, reminders, activity controls and history, story library, and future feature sections |
 | `/patient`, `/patient/family`, `/patient/today`, `/patient/activities`, `/patient/stories` | Patient demo, family view, today’s schedule, four playable activities, and stories |
-| `/patient/companion` | Simulated voice conversation with example prompts and replies |
+| `/patient/companion` | Sarvam voice for an assigned patient preview, with a standalone simulation |
 
-No API keys are required. Signed-out Patient Mode uses only fictional sample data. The caregiver profile includes a fictional Tamil-speaking sample patient. Voice and accessibility choices are recorded as demo preferences. Family details and photos are also held in browser memory for the demo session. Routines and reminders are also session-only. Today uses the patient’s profile timezone. Reminder previews open manually and send no alerts. Activity history records only the activity and play date, with each start counted once. The story library, preferences, and play history are held in memory. Story controls simulate playback without audio. Patient Mode asks for a language on first entry and remembers it in browser local storage. Change language is available on every patient screen. Tamil and English voice examples are available, and untranslated content retains its original language. Voice Companion, activities, stories, family and photo details, routines, and reminders use visible voice simulations without microphone access or sound. Session-only demo state resets on reload. Voice services, scheduled notifications, and photo file storage are future steps.
+The standalone demo needs no API keys. Signed-out Patient Mode uses only fictional sample data. The caregiver profile includes a fictional Tamil-speaking sample patient. Voice and accessibility choices are recorded as demo preferences. Family details and photos are also held in browser memory for the demo session. Routines and reminders are also session-only. Today uses the patient’s profile timezone. Reminder previews open manually and send no alerts. Activity history records only the activity and play date, with each start counted once. The story library, preferences, and play history are held in memory. Story controls simulate playback without audio. Patient Mode asks for a language on first entry and remembers it in browser local storage. Change language is available on every patient screen. Tamil and English voice examples are available, and untranslated content retains its original language. Activities, stories, family and photo details, routines, and reminders use visible voice simulations. The Companion also offers this simulation when live voice is unavailable. Session-only demo state resets on reload. Voice beyond the Companion, scheduled notifications, and photo file storage are future steps.
 
 Shared design tokens and styles live in `src/styles.css`, reusable UI in `src/ui.tsx`, and routes in `src/main.tsx`.
 
@@ -77,7 +77,7 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 3. Run `npm run auth:setup-demo` once. It fills missing password hashes for `admin@example.com` and `ananya@example.com` without overwriting an existing password. Remove the three bootstrap values from `.env` afterward. The command refuses to run with `NODE_ENV=production`.
 4. Run `npm run server:dev` and `npm run dev` in separate terminals and open the Vite URL. Sign in on the matching Admin or Caregiver login page. Vite proxies `/api` to loopback using `SERVER_PORT` (default 3001).
 
-Admin can create, edit, or deactivate caregivers, reset their passwords, and update a patient's single assignment through the current UI. Caregivers can read and update assigned patients only. A signed-in caregiver opening Patient Mode sees the seeded demo patient if assigned to them, otherwise their first assigned patient. With no caregiver session or assigned patient, Patient Mode uses fictional bundled content. Voice and audio are simulated. Photo references are metadata and appear as placeholders.
+Admin can create, edit, or deactivate caregivers, reset their passwords, and update a patient's single assignment through the current UI. Caregivers can read and update assigned patients only. A signed-in caregiver opening Patient Mode sees the seeded demo patient if assigned to them, otherwise their first assigned patient. With no caregiver session or assigned patient, Patient Mode uses fictional bundled content. The Companion can use live voice after server-side Sarvam setup. Photo references are metadata and appear as placeholders.
 
 ### Session and deployment settings
 
@@ -124,3 +124,34 @@ Example after signing in as a caregiver. Replace `COOKIE_JAR` with the path to a
 ```sh
 curl -b "$COOKIE_JAR" http://127.0.0.1:3001/api/patients
 ```
+
+
+## Sarvam Companion local smoke test
+
+1. Obtain a subscription key from [Sarvam AI Dashboard](https://dashboard.sarvam.ai/). Set `SARVAM_API_KEY` in the ignored server `.env` at the repository root, then restart `npm run server:dev`. Keep the key out of client environment variables.
+2. Set up the local staff accounts and patient seed as described above. Open Vite on localhost, sign in as the assigned caregiver, then open Patient Demo → Voice Companion. Browsers require localhost or HTTPS for microphone access and AudioWorklet support.
+3. Choose a patient language. Tap **Tap to talk**, allow microphone access, say a short fictional greeting, then tap **Stop and send**. Check the transcript and reply, replay the audio, try **Speak slower**, and stop playback. If the browser blocks autoplay, **Repeat response** can start playback manually.
+4. Run `npm run test:voice` for mocked contract and safety checks. It uses synthetic audio in memory and spends no credits. Without a server key, or when signed out, the Companion offers the simulated voice demo.
+
+The Companion calls Sarvam's [STT REST API](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) with `saaras:v4` in `transcribe` mode, sends the text to [chat completions v1](https://docs.sarvam.ai/api/token-factory/models/sarvam-105b#conversational-variant) using `sarvam-105b-conversations`, and returns WAV from [Bulbul v4 Flash REST](https://docs.sarvam.ai/api-reference/text-to-speech/convert). The chat variant has the same Indian-language coverage as Sarvam-105B. The following language codes and speakers follow the [Saaras language list](https://docs.sarvam.ai/api/api-guides-tutorials/models/saaras#language-support), [Bulbul model coverage](https://docs.sarvam.ai/api/api-guides-tutorials/models/bulbul#language-support) and [voice catalog](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices#bulbul-v4-flash-voices).
+
+| Selected language | STT/TTS code | v4 Flash speaker |
+| --- | --- | --- |
+| Tamil | `ta-IN` | `gokul_ta_narration` |
+| English | `en-IN` | `simran_en_conversation` |
+| Hindi | `hi-IN` | `ritu_hi_customer_warm` |
+| Telugu | `te-IN` | `kavitha_te_conversation` |
+| Kannada | `kn-IN` | `chaitra_kn_conversation` |
+| Malayalam | `ml-IN` | `simran_en_conversation` (multilingual synthesis; the catalog has no dedicated Malayalam persona) |
+
+All voice routes require a current caregiver session, the requested patient assignment, and the existing origin check on writes.
+
+| Route | Request and response |
+| --- | --- |
+| `GET /api/patients/:patientId/voice` | Returns `{data:{available}}`, based on server configuration. |
+| `POST /api/patients/:patientId/voice/turn?language=Tamil&pace=gentle` | Raw `audio/wav` body. Returns `{data:{transcript,reply,audio,replay}}`. Audio contains `mimeType` and `base64`, or is null if synthesis fails. |
+| `POST /api/patients/:patientId/voice/replay` | JSON `{replay,pace}`. Returns `{data:{audio}}`. This explicitly regenerates audio for that signed reply. Ordinary repeat plays cached audio locally when available. |
+
+The server accepts canonical mono PCM16 WAV at 16 kHz, from 0.25 to 15 seconds (up to 480,044 bytes). Pace options are `normal` (1.0), `gentle` (0.9), and `slow` (0.8). Replay grants expire after ten minutes and become invalid on server restart. Invalid clips and grants return 400; oversized bodies 413; wrong media types 415; no speech 422; a missing key 503; upstream STT/chat failure 502. A synthesis failure leaves the reply readable. No other language is substituted. The local API limits voice writes to 12 per caregiver per 15 minutes and one active provider operation per caregiver, with bounded timeouts and no automatic upstream retries.
+
+Audio and text are sent to Sarvam for processing. The chat request includes only the current transcript and an optional caregiver-configured preferred name. The app keeps the current turn in memory and does not write recordings, transcripts, or generated replies to its database, files, or logs. Provider handling is subject to Sarvam's terms. Safety handling redirects medical questions to a caregiver and emergencies to a caregiver or local emergency services. This remains a local preview, with no standalone authorization for a patient device.

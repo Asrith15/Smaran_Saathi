@@ -27,7 +27,7 @@ const phaseHelp: Record<Phase, string> = {
   Speaking: 'The demo reply is shown in the conversation.',
 }
 
-export function VoiceCompanion({ patient }: { patient?: DemoPatient }) {
+export function DemoVoiceCompanion({ patient }: { patient?: DemoPatient }) {
   const [phase, setPhase] = useState<Phase>('Ready')
   const [turns, setTurns] = useState<Turn[]>([])
   const [nextTurn, setNextTurn] = useState(0)
