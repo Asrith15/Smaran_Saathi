@@ -77,7 +77,7 @@ export function CaregiverActivities({ patients, settings, history, catalog, onCh
       </Card>
       <Card className="panel">
         <h2>Activity history</h2>
-        <p>Activity names and dates from this demo session.</p>
+        <p>Completed activities saved to this patient’s records.</p>
         <RecordList empty="No activities played yet.">
           {(history[patient.id] ?? []).map(play => <li className="record" key={play.id}>
             <div><h3>{catalog?.find(activity => activity.id === play.activity)?.name ?? activities.find(activity => activity.id === play.activity)?.name}</h3></div>

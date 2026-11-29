@@ -28,7 +28,7 @@ export function Workspace({ role, sections, connected, pending, error, blocked, 
       <div className="workspace-content">
         <div className="demo-notice">
           <Badge tone={role === 'admin' ? 'lavender' : 'sand'}>{connected ? 'Local database' : 'Demo mode'}</Badge>
-          <p>{connected ? (role === 'admin' ? 'Account and assignment changes are saved.' : 'Changes persist in PostgreSQL. Playback history is session-only.')
+          <p>{connected ? (role === 'admin' ? 'Account and assignment changes are saved.' : 'Changes and activity history persist in PostgreSQL.')
             : blocked ? 'Connecting to the local API.' : 'Sample data. Changes reset when you reload.'}</p>
         </div>
         {error && <p role="alert">{error}</p>}

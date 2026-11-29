@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
 import { AdminOverview, CaregiverManagement, PatientManagement, SystemStatus, adminSections } from './admin'
-import { CaregiverOverview, CaregiverSection, caregiverSections } from './caregiver'
+import { CaregiverAccount, CaregiverOverview, caregiverSections } from './caregiver'
 import { demoPatientId, demoPatients } from './demo'
 import { CaregiverFamily, PatientFamily } from './family'
 import { demoFamilies, emptyFamily } from './family-data'
@@ -137,6 +137,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
   const caregiverFamilies = Object.fromEntries(apiRecords.map(([id, record]) => [id, record.family]))
   const caregiverSchedules = Object.fromEntries(apiRecords.map(([id, record]) => [id, record.schedule]))
   const caregiverActivities = Object.fromEntries(apiRecords.map(([id, record]) => [id, record.activity]))
+  const caregiverActivityHistory = Object.fromEntries(apiRecords.map(([id, record]) => [id, record.history]))
   const caregiverLibraries = Object.fromEntries(apiRecords.map(([id, record]) => [
     id, { ...record.library, history: storyHistory[id] ?? [] },
   ]))
@@ -165,6 +166,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
   function recordPlay(activity: ActivityId) {
     const play = { id: crypto.randomUUID(), activity, date: todayIn(scheduleTimezone(demoPatient)).date }
     setActivityHistory(current => ({ ...current, [patientId]: [play, ...(current[patientId] ?? [])] }))
+    if (connectedPatient) void api.recordActivity(patientId, activity)
   }
 
   function recordStoryPlay(story: Story) {
@@ -187,16 +189,16 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
         <Workspace role="caregiver" sections={caregiverSections} {...workspaceProps}
           agent={<CaregiverAgent patients={patients} refresh={api.refreshPatient} expire={session.expire} signOut={session.signOut} />} />
       </StaffGate>}>
-        <Route index element={<CaregiverOverview caregiver={session.user ?? undefined} patients={patients} />} />
+        <Route index element={<CaregiverOverview caregiver={data?.caregiverProfile ?? session.user ?? undefined} patients={patients} />} />
         <Route path="profile" element={<PatientProfile patients={patients} connected onSave={api.saveProfile} />} />
         <Route path="family" element={<CaregiverFamily patients={patients} families={caregiverFamilies} connected onChange={api.saveFamily} />} />
         {(['routines', 'reminders'] as const).map(kind => <Route key={kind} path={kind}
           element={<CaregiverSchedule kind={kind} patients={patients} schedules={caregiverSchedules} connected onChange={api.saveSchedule} />} />)}
         <Route path="activities" element={<CaregiverActivities patients={patients} settings={caregiverActivities} catalog={data?.catalog}
-          history={activityHistory} onChange={(id, settings) => { void api.saveActivity(id, settings) }} />} />
+          history={connectedPatient ? caregiverActivityHistory : activityHistory} onChange={(id, settings) => { void api.saveActivity(id, settings) }} />} />
         <Route path="stories" element={<CaregiverStories patients={patients} libraries={caregiverLibraries} connected onChange={api.saveLibrary} />} />
         {caregiverSections.filter(section => section.path === 'settings').map(section => <Route key={section.path} path={section.path}
-          element={<CaregiverSection key={section.path} section={section} />} />)}
+          element={<CaregiverAccount profile={data?.caregiverProfile} onSave={api.saveCaregiverProfile} />} />)}
       </Route>
       <Route path="/patient" element={<PatientLayout availability={isCaregiver ? blocked : undefined} onRetry={api.retry} reducedMotion={connectedPatient?.profile?.reducedAnimation} agent={connectedPatient && <PatientAgent patient={connectedPatient} expire={session.expire} />} />}>
         <Route index element={<Patient />} />

@@ -9,7 +9,10 @@ import { rateLimit } from 'express-rate-limit'
 import { ApiError, choice, invalid, languages, object, text } from './api-validation.ts'
 import { database } from './database.ts'
 
-export type Staff = { id: string; name: string; email: string; role: 'admin' | 'caregiver'; active: boolean }
+export type Staff = {
+  id: string; name: string; email: string; role: 'admin' | 'caregiver'; active: boolean
+  phone?: string; address?: string; imageVersion?: string | null; version?: number
+}
 const lifetime = 8 * 60 * 60 * 1000
 const secure = process.env.NODE_ENV === 'production' || process.env.AUTH_COOKIE_SECURE === 'true'
 export const localEvaluation = process.env.NODE_ENV !== 'production' && process.env.EVALUATION_MODE === 'true'
@@ -42,7 +45,8 @@ async function currentStaff(req: Request) {
   const token = sessionToken(req)
   if (!token) return null
   const { rows: [user] } = await database.query<Staff>(`
-    SELECT u.id, u.name, u.email, u.role, u.active FROM staff_sessions s
+    SELECT u.id, u.name, u.email, u.role, u.active, u.phone, u.address,
+      u.image_version AS "imageVersion", u.profile_version AS version FROM staff_sessions s
     JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active
   `, [token])
@@ -102,7 +106,7 @@ async function login(req: Request, res: Response, input: unknown, expectedId?: s
   }
   const role = choice(body, 'role', ['admin', 'caregiver'])
   const { rows: [user] } = await database.query<Staff & { password_hash: string | null }>(
-    'SELECT id, name, email, role, active, password_hash FROM users WHERE lower(email)=$1 AND role=$2',
+    'SELECT id, name, email, role, active, phone, address, image_version AS "imageVersion", profile_version AS version, password_hash FROM users WHERE lower(email)=$1 AND role=$2',
     [body.email.trim().toLowerCase(), role],
   )
   const valid = await compare(body.password, user?.password_hash ?? await dummyHash)
@@ -128,8 +132,8 @@ async function issueSession(req: Request, res: Response, user: Staff & { passwor
 
   if (current) clearAgentSession(current)
   res.cookie(cookieName, token, { ...cookieOptions, maxAge: lifetime })
-  const { id, name, email, role, active } = user
-  const profile = { id, name, email, role, active }
+  const { id, name, email, role, active, phone, address, imageVersion, version } = user
+  const profile = { id, name, email, role, active, phone, address, imageVersion, version }
   res.json({ data: language ? { ...profile, language } : profile })
 }
 

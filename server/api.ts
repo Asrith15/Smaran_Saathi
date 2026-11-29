@@ -1,14 +1,16 @@
 import { createAgentRouter } from './agent-api.ts'
 import { getActivityPreferences, saveActivityPreferences, saveProfile } from './patient-settings.ts'
-import { Router, type ErrorRequestHandler } from 'express'
+import { json, Router, type ErrorRequestHandler } from 'express'
 import { adminApi } from './admin-api.ts'
-import { auth, requireStaff, verifyOrigin } from './auth.ts'
+import { auth, emailAddress, requireStaff, verifyOrigin, type Staff } from './auth.ts'
 import { database } from './database.ts'
 import { getPatient, listPatients } from './patients-repository.ts'
 import { scheduleApi } from './schedule-voice.ts'
 import { voiceApi } from './voice-api.ts'
 import { patientResources } from './patient-resources.ts'
-import { ApiError, choices, ids, invalid, languages, object, storyCategories, uuid } from './api-validation.ts'
+import { ApiError, choices, ids, integer, invalid, languages, object, phoneNumber, storyCategories, text, uuid } from './api-validation.ts'
+import { photoColumns } from './photo-content.ts'
+import { openChangeStream } from './realtime.ts'
 
 export const api = Router()
 const patient = Router({ mergeParams: true })
@@ -21,9 +23,58 @@ api.use((_req, res, next) => {
 api.use(verifyOrigin)
 api.use('/auth', auth)
 api.use('/admin', adminApi)
+api.get('/events', requireStaff(), async (_req, res) => {
+  const user = res.locals.user as Staff
+  const patientIds = user.role === 'admin' ? [] : (await database.query<{ patient_id: string }>(
+    'SELECT patient_id FROM caregiver_patient_assignments WHERE caregiver_id=$1', [user.id],
+  )).rows.map(row => row.patient_id)
+  openChangeStream(_req, res, user, patientIds)
+})
 api.use(requireStaff('caregiver'))
 
 api.get('/patients', async (_req, res) => res.json({ data: await listPatients(res.locals.user.id) }))
+api.get('/caregiver/profile', async (_req, res) => {
+  const { rows: [profile] } = await database.query(`
+    SELECT id, name, email, phone, address, image_version AS "imageVersion", profile_version AS version, active
+    FROM users WHERE id=$1 AND role='caregiver'
+  `, [res.locals.user.id])
+  if (!profile) throw new ApiError(404, 'Caregiver profile not found.')
+  res.json({ data: profile })
+})
+api.put('/caregiver/profile', json({
+  limit: '7mb', type: ['application/json', 'application/vnd.smaransaathi.profile+json'],
+}), async (req, res) => {
+  const body = object(req.body)
+  const name = text(body, 'name', 100, true)
+  const email = emailAddress(body)
+  const phone = phoneNumber(body, 'phone')
+  const address = text(body, 'address', 300)
+  const version = body.version == null ? null : integer(body, 'version', 1, Number.MAX_SAFE_INTEGER)
+  const image = Object.prototype.hasOwnProperty.call(body, 'image') ? photoColumns(body.image) : undefined
+  const { rows: [profile] } = await database.query(`
+    UPDATE users SET name=$2, email=$3, phone=$4, address=$5,
+      profile_version=profile_version+1,
+      image_bytes=CASE WHEN $7 THEN $8 ELSE image_bytes END,
+      image_type=CASE WHEN $7 THEN $9 ELSE image_type END,
+      image_version=CASE WHEN $7 THEN $10 ELSE image_version END
+    WHERE id=$1 AND role='caregiver' AND ($6::integer IS NULL OR profile_version=$6)
+    RETURNING id, name, email, phone, address, image_version AS "imageVersion", profile_version AS version, active
+  `, [res.locals.user.id, name, email, phone, address, version, !!image,
+    image?.image_bytes ?? null, image?.image_type ?? null, image?.image_version ?? null])
+  if (!profile) {
+    const { rowCount } = await database.query("SELECT 1 FROM users WHERE id=$1 AND role='caregiver'", [res.locals.user.id])
+    if (rowCount) throw new ApiError(409, 'This caregiver profile changed elsewhere. Reload it before saving again.')
+    throw new ApiError(404, 'Caregiver profile not found.')
+  }
+  res.json({ data: profile })
+})
+api.get('/caregiver/profile/photo', async (_req, res) => {
+  const { rows: [image] } = await database.query(
+    "SELECT image_bytes, image_type FROM users WHERE id=$1 AND role='caregiver'", [res.locals.user.id],
+  )
+  if (!image?.image_bytes) throw new ApiError(404, 'Photo unavailable.')
+  res.set('X-Content-Type-Options', 'nosniff').type(image.image_type).send(image.image_bytes)
+})
 api.get('/activities', async (_req, res) => {
   const { rows } = await database.query('SELECT id, name, category, description, difficulty, enabled FROM activities ORDER BY created_at, id')
   res.json({ data: rows })
@@ -40,7 +91,37 @@ api.use('/patients/:patientId', async (req, res, next) => {
 
 patient.get('/', (_req, res) => res.json({ data: res.locals.patient }))
 
-patient.put('/', async (req, res) => res.json({ data: await saveProfile(res.locals.patientId, req.body) }))
+patient.put('/', json({
+  limit: '7mb', type: ['application/json', 'application/vnd.smaransaathi.profile+json'],
+}), async (req, res) => res.json({ data: await saveProfile(res.locals.patientId, req.body) }))
+patient.get('/photo', async (_req, res) => {
+  const { rows: [image] } = await database.query(
+    'SELECT image_bytes, image_type FROM patients WHERE id=$1', [res.locals.patientId],
+  )
+  if (!image?.image_bytes) throw new ApiError(404, 'Photo unavailable.')
+  res.set('X-Content-Type-Options', 'nosniff').type(image.image_type).send(image.image_bytes)
+})
+patient.get('/activity-history', async (_req, res) => {
+  const { rows } = await database.query(`
+    SELECT h.id, h.activity_id AS activity,
+      to_char(h.completed_at AT TIME ZONE p.timezone, 'YYYY-MM-DD') AS date
+    FROM patient_activity_history h JOIN patients p ON p.id=h.patient_id
+    WHERE h.patient_id=$1 ORDER BY h.completed_at DESC LIMIT 100
+  `, [res.locals.patientId])
+  res.json({ data: rows })
+})
+patient.post('/activity-history', async (req, res) => {
+  const body = object(req.body)
+  const activity = text(body, 'activity', 40, true)
+  const { rows: [saved] } = await database.query(`
+    INSERT INTO patient_activity_history (patient_id, activity_id)
+    SELECT $1, id FROM activities WHERE id=$2
+    RETURNING id, activity_id AS activity,
+      to_char(completed_at AT TIME ZONE (SELECT timezone FROM patients WHERE id=$1), 'YYYY-MM-DD') AS date
+  `, [res.locals.patientId, activity])
+  if (!saved) invalid('activity')
+  res.status(201).json({ data: saved })
+})
 patient.get('/activity-preferences', async (_req, res) => res.json({ data: await getActivityPreferences(res.locals.patientId) }))
 patient.put('/activity-preferences', async (req, res) => res.json({ data: await saveActivityPreferences(res.locals.patientId, req.body) }))
 

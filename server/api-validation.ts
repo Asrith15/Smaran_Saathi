@@ -32,6 +32,14 @@ export function text(body: Record<string, unknown>, key: string, max: number, re
   return value.trim()
 }
 
+export function phoneNumber(body: Record<string, unknown>, key: string, max = 32, required = false) {
+  const value = text(body, key, max, required)
+  const compact = value.replace(/[ ().-]/g, '')
+  const digits = compact.replace(/\D/g, '')
+  if (value && (!/^\+?\d+$/.test(compact) || digits.length < 7 || digits.length > 15)) invalid(key)
+  return value
+}
+
 export function choice(body: Record<string, unknown>, key: string, allowed: readonly string[]) {
   const value = body[key]
   if (typeof value !== 'string' || !allowed.includes(value)) invalid(key)

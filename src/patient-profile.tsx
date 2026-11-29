@@ -1,13 +1,13 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { defaultPreferences, languages, type DemoPatient } from './demo'
+import { defaultPreferences, languages, type DemoPatient, type EmergencyContact } from './demo'
 import { Badge, Card, PageHeader } from './ui'
 
-function Details({ title, rows }: { title: string; rows: [string, string | number | undefined][] }) {
+function Details({ title, rows }: { title: string; rows: [string, string | number | null | undefined][] }) {
   return <Card className="panel">
     <h2>{title}</h2>
     <dl className="profile-details">
-      {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value === '' || value === undefined ? 'Unset' : value}</dd></div>)}
+      {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value == null || value === '' ? 'Unset' : value}</dd></div>)}
     </dl>
   </Card>
 }
@@ -17,7 +17,10 @@ function ProfileSummary({ patient }: { patient: DemoPatient }) {
   return <>
     <Details title="Personal details" rows={[
       ['Full name', patient.name], ['Preferred name', prefs.preferredName], ['Age', patient.age],
-      ['Gender', prefs.gender], ['City', patient.city], ['Timezone', prefs.timezone],
+      ['Date of birth', patient.dateOfBirth], ['Gender', prefs.gender], ['City', patient.city],
+      ['Phone', patient.phone], ['Email', patient.email], ['Address', patient.address], ['Timezone', prefs.timezone],
+      ['Emergency contacts', patient.emergencyContacts?.map(contact =>
+        [contact.name, contact.relationship, contact.phone, contact.email].filter(Boolean).join(' · ')).join('\n')],
       ['Primary language', prefs.primaryLanguage], ['Additional languages', prefs.additionalLanguages.join(', ')],
       ['Caregiver notes', prefs.notes],
     ]} />
@@ -55,8 +58,23 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
   const [error, setError] = useState('')
   const [primary, setPrimary] = useState(prefs.primaryLanguage)
   const [additional, setAdditional] = useState(prefs.additionalLanguages)
+  const [baseVersion] = useState(patient.version)
+  const [contacts, setContacts] = useState<EmergencyContact[]>(patient.emergencyContacts ?? [])
+  const [photo, setPhoto] = useState<File | null>(null)
+  const [photoPreview, setPhotoPreview] = useState('')
+  const [removePhoto, setRemovePhoto] = useState(false)
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!photo) {
+      setPhotoPreview('')
+      return
+    }
+    const url = URL.createObjectURL(photo)
+    setPhotoPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [photo])
+
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const value = (name: string) => String(data.get(name) ?? '').trim()
@@ -75,8 +93,18 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
       }
     }
     const age = value('age')
-    onSave({
-      ...patient, name, age: age ? Number(age) : undefined, city: value('city'),
+    if (photo && (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) || photo.size > 5 * 1024 * 1024)) {
+      setError('Choose a JPEG, PNG, or WebP photo up to 5 MB.')
+      return
+    }
+    if (contacts.some(contact => !contact.name.trim() || !contact.relationship.trim() || !contact.phone.trim())) {
+      setError('Complete the name, relationship, and phone for each emergency contact.')
+      return
+    }
+    await onSave({
+      ...patient, version: baseVersion, name, age: age ? Number(age) : undefined, city: value('city'),
+      dateOfBirth: value('dateOfBirth') || null, phone: value('phone'), email: value('email'), address: value('address'),
+      emergencyContacts: contacts, photo, removeImage: removePhoto,
       profile: {
         preferredName: value('preferredName'), gender: value('gender'), primaryLanguage: primary,
         additionalLanguages: additional, timezone, notes: value('notes'),
@@ -99,9 +127,50 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
         <label>Full name <input name="fullName" required maxLength={100} defaultValue={patient.name} /></label>
         <label>Preferred name <input name="preferredName" maxLength={100} defaultValue={prefs.preferredName} /></label>
         <label>Age (optional) <input name="age" type="number" min={0} max={130} step={1} defaultValue={patient.age} /></label>
+        <label>Date of birth (optional) <input name="dateOfBirth" type="date" max={new Date().toISOString().slice(0, 10)} defaultValue={patient.dateOfBirth ?? ''} /></label>
         <SelectField label="Gender (optional)" name="gender" value={prefs.gender} options={['', 'Female', 'Male', 'Nonbinary', 'Other', 'Prefer not to say']} />
         <label>City <input name="city" maxLength={100} defaultValue={patient.city} /></label>
+        <label>Phone (optional) <input name="phone" type="tel" maxLength={32} defaultValue={patient.phone} /></label>
+        <label>Email (optional) <input name="email" type="email" maxLength={254} defaultValue={patient.email} /></label>
+        <label className="profile-wide">Address (optional) <textarea name="address" maxLength={300} defaultValue={patient.address} /></label>
         <label>Timezone <input name="timezone" placeholder="Asia/Kolkata" maxLength={80} defaultValue={prefs.timezone} /></label>
+        <fieldset className="profile-wide">
+          <legend>Emergency contacts (up to 5)</legend>
+          {contacts.map((contact, index) => <div className="emergency-contact" key={index}>
+            <label>Name <input value={contact.name} maxLength={100} onChange={event => setContacts(current =>
+              current.map((entry, row) => row === index ? { ...entry, name: event.target.value } : entry))} /></label>
+            <label>Relationship <input value={contact.relationship} maxLength={100} onChange={event => setContacts(current =>
+              current.map((entry, row) => row === index ? { ...entry, relationship: event.target.value } : entry))} /></label>
+            <label>Phone <input type="tel" value={contact.phone} maxLength={32} onChange={event => setContacts(current =>
+              current.map((entry, row) => row === index ? { ...entry, phone: event.target.value } : entry))} /></label>
+            <label>Email (optional) <input type="email" value={contact.email ?? ''} maxLength={254} onChange={event => setContacts(current =>
+              current.map((entry, row) => row === index ? { ...entry, email: event.target.value } : entry))} /></label>
+            <button type="button" className="button button-secondary" onClick={() => setContacts(current => current.filter((_, row) => row !== index))}>
+              Remove contact
+            </button>
+          </div>)}
+          <button type="button" className="button button-secondary" disabled={contacts.length >= 5} onClick={() =>
+            setContacts(current => [...current, { name: '', relationship: '', phone: '' }])}>
+            Add emergency contact
+          </button>
+        </fieldset>
+        <div className="profile-wide">
+          <strong>Patient photo</strong>
+          {(photoPreview || patient.imageUrl) && <img className="profile-photo-preview" src={photoPreview || patient.imageUrl} alt="Patient profile preview" />}
+          <label>Choose a photo<input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => {
+            setPhoto(event.target.files?.[0] ?? null)
+            setRemovePhoto(false)
+          }} /></label>
+          <label>Take a photo<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={event => {
+            setPhoto(event.target.files?.[0] ?? null)
+            setRemovePhoto(false)
+          }} /></label>
+          {patient.imageUrl && <label className="profile-check"><input type="checkbox" checked={removePhoto} onChange={event => {
+            setRemovePhoto(event.target.checked)
+            if (event.target.checked) setPhoto(null)
+          }} /> Remove existing photo</label>}
+          <p>JPEG, PNG, or WebP up to 5 MB.</p>
+        </div>
         <div className="profile-field">
           <label htmlFor="primary-language">Primary language</label>
           <select id="primary-language" value={primary} onChange={event => {
@@ -167,7 +236,8 @@ function PatientRecord({ patient, onSave, connected }: { patient: DemoPatient; c
 
   return <>
     <Card className="profile-heading">
-      <span className="role-mark sage" aria-hidden="true">{initials}</span>
+      {patient.imageUrl ? <img className="profile-avatar" src={patient.imageUrl} alt={`${patient.name} profile`} />
+        : <span className="role-mark sage" aria-hidden="true">{initials}</span>}
       <div><Badge>{connected ? 'Patient profile' : 'Sample profile'}</Badge><h2>{patient.name}</h2></div>
       {!editing && <button className="button" type="button" onClick={() => {
         setStatus('')
