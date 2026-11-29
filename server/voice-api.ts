@@ -90,7 +90,13 @@ async function storyForVoice(patient: string, storyId: unknown) {
   return story
 }
 
-voiceApi.get('/', (_req, res) => res.json({ data: { available: !!sarvamKey() } }))
+voiceApi.get('/', (_req, res) => {
+  const available = !!sarvamKey()
+  res.json({ data: {
+    available,
+    issue: available ? '' : 'Set SARVAM_API_KEY in the server environment and restart the API.',
+  } })
+})
 
 voiceApi.post('/activity-prompt', limit, useVoice(async (req, res, key, signal) => {
   const body = object(req.body)

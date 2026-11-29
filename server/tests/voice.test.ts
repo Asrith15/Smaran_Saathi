@@ -10,7 +10,7 @@ import { scheduleIntent } from '../schedule-phrases.ts'
 import { scheduleApi } from '../schedule-voice.ts'
 import { database } from '../database.ts'
 import { api, apiErrors } from '../api.ts'
-import { checkClip, maxClipSize, readReply, voices } from '../sarvam-voice.ts'
+import { checkClip, maxClipSize, readReply, synthesize, voices } from '../sarvam-voice.ts'
 import { voiceApi } from '../voice-api.ts'
 
 function clip(seconds = 1) {
@@ -169,6 +169,7 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   })
   let failStt = false
   let failTts = false
+  let speechProviderStatus: number | undefined
   let speech = 'வணக்கம்'
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     assert.match(String(input), /^https:\/\/api\.sarvam\.ai\//)
@@ -203,6 +204,7 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     assert.equal(body.model, 'bulbul:v4-flash')
     assert.equal(body.language_code, 'ta-IN')
     assert.equal(body.speaker, 'gokul_ta_narration')
+    if (speechProviderStatus) return Response.json({ private: 'provider error' }, { status: speechProviderStatus })
     if (body.output_audio_codec === 'mp3') {
       if (activeSchedule) {
         assert.match(body.text, /Walk|Breakfast|Water|முடிந்தது|பிறகு|பொத்தான்களைப்/)
@@ -228,7 +230,9 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   })
 
   delete process.env.SARVAM_API_KEY
-  assert.deepEqual(await (await realFetch(url)).json(), { data: { available: false } })
+  assert.deepEqual(await (await realFetch(url)).json(), { data: {
+    available: false, issue: 'Set SARVAM_API_KEY in the server environment and restart the API.',
+  } })
   assert.equal((await turn()).status, 503)
   process.env.SARVAM_API_KEY = 'mock-only'
   assert.equal((await turn(clip(), '?language=unknown')).status, 400)
@@ -247,6 +251,16 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   currentUser = 'fixture-staff'
   assert.equal((await replay(complete.replay)).status, 200)
   assert.deepEqual(paces, [0.9, 0.8])
+
+  for (const [status, message] of [
+    [401, 'SARVAM_API_KEY'],
+    [429, 'quota'],
+  ] as const) {
+    speechProviderStatus = status
+    await assert.rejects(synthesize('சோதனை', 'Tamil', 'gentle', 'mock-only', new AbortController().signal), error =>
+      error instanceof Error && error.message.toLowerCase().includes(message.toLowerCase()) && !error.message.includes('provider error'))
+  }
+  speechProviderStatus = undefined
 
   failStt = true
   const unavailable = await turn()

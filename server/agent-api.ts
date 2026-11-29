@@ -217,6 +217,16 @@ export function createAgentRouter(role: AgentRole, providerFactory = configuredA
     const issue = available(res)
     res.json({ data: { available: !issue, voice: !issue && !!sarvamKey(), issue } })
   })
+  router.post('/speaker-test', limit, async (req, res) => {
+    const issue = available(res)
+    if (issue) throw new ApiError(503, issue)
+    const language = choice(object(req.body), 'language', languages) as VoiceLanguage
+    const key = sarvamKey()
+    if (!key) throw new ApiError(503, 'Set SARVAM_API_KEY in the server environment and restart the API.')
+    const text = interfaceText(language, 'I am listening. You can speak now. Say stop to pause.')
+    const audio = await synthesize(text, language, 'gentle', key, AbortSignal.timeout(10_000))
+    res.json({ data: { audio } })
+  })
   router.post('/stop', (_req, res) => {
     clearAgentSession(sessionKey(res, role))
     res.status(204).end()
@@ -267,7 +277,7 @@ export function createAgentRouter(role: AgentRole, providerFactory = configuredA
         : choice(body, 'language', languages)) as VoiceLanguage
       requestedLanguage = language
       const sarvam = sarvamKey()
-      if (voice && !sarvam) throw new ApiError(503, 'Voice is unavailable. You can type your request.')
+      if (voice && !sarvam) throw new ApiError(503, 'Set SARVAM_API_KEY in the server environment and restart the API.')
       let utterance: string
       try {
         utterance = voice ? await transcribe(checkClip(req.body), language, sarvam!, signal, 'codemix') : text(body, 'utterance', 1500, true)
@@ -288,10 +298,22 @@ export function createAgentRouter(role: AgentRole, providerFactory = configuredA
       const spokenText = event?.kind === 'language' ? interfaceText(spokenLanguage, 'Language changed.') : speech
       if (spokenText && !event && !result.outcomes.some(outcome => outcome.tool === 'speech_control')) state.lastSpeech = { text: spokenText, language: spokenLanguage }
       const shouldSpeak = voice || role === 'caregiver' && body.speak === true
-      const audio = shouldSpeak && sarvam && spokenText && (!event || !['activity', 'story'].includes(event.kind)) && !signal.aborted
-        ? await synthesize(spokenText.slice(0, 500), spokenLanguage, state.slowSpeech ? 'slow' : 'gentle', sarvam, signal).catch(() => null)
-        : null
-      if (!res.destroyed) res.json({ data: { ...result, audio } })
+      const shouldGenerateAudio = shouldSpeak && sarvam && spokenText && (!event || !['activity', 'story'].includes(event.kind)) && !signal.aborted
+      let audio: Awaited<ReturnType<typeof synthesize>> | null = null
+      let audioIssue: string | undefined
+      if (shouldGenerateAudio && sarvam) {
+        try {
+          audio = await synthesize(spokenText.slice(0, 500), spokenLanguage, state.slowSpeech ? 'slow' : 'gentle', sarvam, signal)
+        } catch (error) {
+          if (signal.aborted) throw error
+          const knownIssue = error instanceof ApiError && [
+            'The configured speech key was rejected. Ask an administrator to check SARVAM_API_KEY.',
+            'The speech provider quota was reached. Ask an administrator to check provider billing.',
+          ].includes(error.message) ? error.message : 'The speech reply could not be generated. The reply is shown below.'
+          audioIssue = interfaceText(spokenLanguage, knownIssue)
+        }
+      }
+      if (!res.destroyed) res.json({ data: { ...result, ...(voice ? { transcript: utterance } : {}), audio, audioIssue } })
     } catch (error) {
       if (res.destroyed) return
       if (controller.signal.aborted) {
@@ -300,8 +322,16 @@ export function createAgentRouter(role: AgentRole, providerFactory = configuredA
       }
       if (signal.aborted) throw new ApiError(504, 'The agent timed out. Check the saved records before retrying.')
       if (error instanceof ApiError && requestedLanguage !== 'English') {
-        throw new ApiError(error.status, interfaceText(requestedLanguage, error.status >= 500
-          ? 'The audio is unavailable. You can try again.' : 'The request could not be completed. Please try again.'))
+        const knownProviderIssue = [
+          'Set SARVAM_API_KEY in the server environment and restart the API.',
+          'The configured speech key was rejected. Ask an administrator to check SARVAM_API_KEY.',
+          'The speech provider quota was reached. Ask an administrator to check provider billing.',
+          'The configured AI provider rejected its server key. Ask an administrator to check provider settings.',
+          'The AI provider quota was reached. Ask an administrator to check provider billing.',
+        ].includes(error.message)
+        throw new ApiError(error.status, interfaceText(requestedLanguage, knownProviderIssue ? error.message
+          : error.status >= 500 ? 'The audio is unavailable. You can try again.'
+            : 'The request could not be completed. Please try again.'))
       }
       throw error
     } finally {

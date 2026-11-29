@@ -39,7 +39,7 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
   function play(audio: AudioData) {
     return playback.play(audio, () => setPhase('Speaking'), () => setPhase('Ready'), () => {
       setPhase('Ready')
-      setFeedback('Audio could not play. Tap Repeat response to try again.')
+      setFeedback(t('Audio could not play. The reply is shown below.'))
     })
   }
 
@@ -63,15 +63,19 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
       if (result.audio) await play(result.audio)
       else {
         setPhase('Ready')
-        setFeedback('Voice output is unavailable right now. You can read the reply or try Repeat response.')
+        setFeedback(t('The speech reply could not be generated. The reply is shown below.'))
       }
     } catch (error) {
       if (current.signal.aborted) return
       setPhase('Error')
-      setFeedback(error instanceof RequestError && error.status === 422 ? 'I couldn’t hear that clearly. You can try again.'
-        : error instanceof RequestError && [401, 403, 404].includes(error.status) ? 'Voice access is no longer available. You can return home or try the demo.'
-        : error instanceof RequestError && error.status === 429 ? 'Let’s take a short break before trying voice again.'
-        : 'Voice is taking a little longer today. You can try again or use the demo.')
+      const issue = error instanceof RequestError && [
+        'Set SARVAM_API_KEY in the server environment and restart the API.',
+        'The configured speech key was rejected. Ask an administrator to check SARVAM_API_KEY.',
+        'The speech provider quota was reached. Ask an administrator to check provider billing.',
+      ].includes(error.message)
+      setFeedback(issue && error instanceof RequestError ? t(error.message)
+        : error instanceof RequestError && error.status === 422 ? t('I didn’t catch that. Please try saying it another way.')
+        : t('The agent is temporarily unavailable.'))
     } finally {
       if (operation.current === current) operation.current = null
     }
@@ -92,9 +96,7 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
       if (current.signal.aborted) return
       operation.current = null
       setPhase('Error')
-      setFeedback(error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')
-        ? 'Microphone access was blocked. Allow it in your browser, then tap Try again.'
-        : 'The microphone could not start. Check your browser or try the voice demo.')
+      setFeedback(t('Microphone test failed. Check permission and try again.'))
     }
   }
 
@@ -181,16 +183,25 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
 }
 
 export function VoiceCompanion({ patient, connectedPatient }: { patient?: DemoPatient; connectedPatient?: DemoPatient }) {
-  const [mode, setMode] = useState<'checking' | 'live' | 'demo'>(connectedPatient ? 'checking' : 'demo')
+  const [mode, setMode] = useState<'checking' | 'live' | 'demo' | 'unavailable'>(connectedPatient ? 'checking' : 'demo')
+  const [issue, setIssue] = useState('')
   const { language, t } = usePatientLanguage()
   const id = connectedPatient?.id
   useEffect(() => {
     if (!id) return
     const controller = new AbortController()
-    request<{ available: boolean }>(`/patients/${id}/voice`, undefined,
+    request<{ available: boolean; issue?: string }>(`/patients/${id}/voice`, undefined,
       AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
-      .then(value => { if (!controller.signal.aborted) setMode(value.available ? 'live' : 'demo') })
-      .catch(() => { if (!controller.signal.aborted) setMode('demo') })
+      .then(value => {
+        if (controller.signal.aborted) return
+        setIssue(value.issue ?? '')
+        setMode(value.available ? 'live' : 'unavailable')
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setIssue('The agent is temporarily unavailable.')
+        setMode('unavailable')
+      })
     return () => controller.abort()
   }, [id])
 
@@ -201,5 +212,16 @@ export function VoiceCompanion({ patient, connectedPatient }: { patient?: DemoPa
   if (mode === 'live' && connectedPatient) {
     return <LiveCompanion key={language} patient={connectedPatient} useDemo={() => setMode('demo')} />
   }
+  if (mode === 'unavailable') return <main className="voice-companion">
+    <div className="voice-header">
+      <Badge>{t('Voice Companion')}</Badge>
+      <ButtonLink to="/patient" secondary>{t('Exit to Patient Home')}</ButtonLink>
+    </div>
+    <header className="voice-heading">
+      <h1>{t('Voice Companion')}</h1>
+      <p role="alert">{t(issue || 'The agent is temporarily unavailable.')}</p>
+    </header>
+    <button className="button button-secondary" type="button" onClick={() => setMode('demo')}>{t('Use voice demo')}</button>
+  </main>
   return <DemoVoiceCompanion key={language} patient={patient} />
 }
