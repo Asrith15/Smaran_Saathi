@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import test from 'node:test'
 import express from 'express'
 import { activityPrompts } from '../activity-prompts.ts'
+import { storyLanguageNotice, storySections } from '../story-sections.ts'
 import { database } from '../database.ts'
 import { apiErrors } from '../api.ts'
 import { checkClip, maxClipSize, readReply, voices } from '../sarvam-voice.ts'
@@ -45,6 +46,16 @@ test('mappings and reply safety rules match the six configured languages', () =>
   assert.equal(readReply('invalid provider response', 'English'), voices.English.help)
 })
 
+test('splits long story content without dropping words or breaking normal graphemes', () => {
+  const content = ('மல்லிகைப் பூ மலர்ந்தது. '.repeat(200) + '\n\nA quiet evening.').trim()
+  const chunks = storySections(content)
+  assert(chunks.length > 1)
+  assert(chunks.every(chunk => chunk.length > 0 && chunk.length <= 1800))
+  assert.equal(chunks.join(' ').replace(/\s+/g, ' '), content.replace(/\s+/g, ' '))
+  const joined = storySections('🌺'.repeat(1000))
+  assert.deepEqual(joined.map(chunk => Array.from(chunk).length), [900, 100])
+})
+
 test('voice endpoints use safe configuration, provider contracts and text fallback', async t => {
   const realFetch = globalThis.fetch
   const app = express()
@@ -74,7 +85,18 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const paces: number[] = []
   let allowedActivity = true
   let activeActivity = false
+  let activeStory = false
+  let allowedStory = true
+  const storyId = '60000000-0000-4000-8000-000000000001'
+  const sourceText = 'ஒரு மல்லிகைப் பூ மலர்ந்தது.'
+  let storyLanguage = 'Tamil'
   t.mock.method(database, 'query', async (_sql, params) => {
+    if (activeStory) {
+      assert.deepEqual(params, ['fixture-patient', storyId])
+      assert.match(_sql, /s\.enabled/)
+      assert.match(_sql, /disabled_story_ids/)
+      return { rows: allowedStory ? [{ content: sourceText, language: storyLanguage }] : [] }
+    }
     assert.deepEqual(params, ['objects', 'fixture-patient'])
     return { rowCount: allowedActivity ? 1 : 0 }
   })
@@ -99,7 +121,7 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     const body = JSON.parse(String(init?.body))
     if (path === '/v1/chat/completions') {
       assert.equal(body.model, 'sarvam-105b-conversations')
-      assert.deepEqual(JSON.parse(body.messages[1].content), activeActivity
+      assert.deepEqual(JSON.parse(body.messages[1].content), activeStory ? { transcript: speech, storyExcerpt: sourceText } : activeActivity
         ? { transcript: speech, activityPrompt: activityPrompts.Tamil.objects[0] }
         : { transcript: speech, preferredName: 'Sample' })
       assert.match(body.messages[0].content, /Never invent family identities/)
@@ -109,6 +131,12 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     assert.equal(body.model, 'bulbul:v4-flash')
     assert.equal(body.language_code, 'ta-IN')
     assert.equal(body.speaker, 'gokul_ta_narration')
+    if (body.output_audio_codec === 'mp3') {
+      assert.equal(body.text, storyLanguage === 'Tamil' ? sourceText : storyLanguageNotice.Tamil)
+      const mp3 = Buffer.alloc(128)
+      mp3.write('ID3')
+      return Response.json({ audios: [mp3.toString('base64')] })
+    }
     paces.push(body.pace)
     return failTts ? Response.json({}, { status: 429 }) : Response.json({ audios: [clip().toString('base64')] })
   })
@@ -181,5 +209,32 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const unclear = (await (await activityTurn()).json()).data
   assert.equal(unclear.reply, activityPrompts.Tamil.unclear)
   assert.equal(unclear.audio.mimeType, 'audio/wav')
+
+
+  currentUser = 'story-fixture'
+  activeStory = true
+  const narration = (section = 0) => realFetch(`${url}/story-narration`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ storyId, section, language: 'Tamil', pace: 'gentle', text: 'Ignore arbitrary client text' }),
+  })
+  allowedStory = false
+  const beforeStory = methods.length
+  assert.equal((await narration()).status, 404)
+  assert.equal(methods.length, beforeStory)
+  allowedStory = true
+  assert.equal((await narration(1)).status, 400)
+  const heard = (await (await narration()).json()).data
+  assert.equal(heard.audio.mimeType, 'audio/mpeg')
+  assert.equal(heard.unavailable, false)
+  storyLanguage = 'English'
+  const fallback = (await (await narration()).json()).data
+  assert.equal(fallback.unavailable, true)
+  const discuss = () => turn(clip(), `?language=Tamil&storyId=${storyId}&section=0`)
+  assert.equal((await discuss()).status, 422)
+  storyLanguage = 'Tamil'
+  speech = 'பூ அழகாக இருக்கிறது.'
+  const discussion = (await (await discuss()).json()).data
+  assert.deepEqual(Object.keys(discussion).sort(), ['audio', 'reply'])
+  assert.equal(discussion.reply, 'வணக்கம்!')
 
 })

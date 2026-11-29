@@ -13,20 +13,6 @@ const pictures = {
   objects: [['☕'], ['☂️']],
 }
 
-export function useActivityVoice(patientId?: string) {
-  const [available, setAvailable] = useState(false)
-  useEffect(() => {
-    if (!patientId) return
-    const controller = new AbortController()
-    request<{ available: boolean }>(`/patients/${patientId}/voice`, undefined,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
-      .then(result => { if (!controller.signal.aborted) setAvailable(result.available) })
-      .catch(() => {})
-    return () => controller.abort()
-  }, [patientId])
-  return !!patientId && available
-}
-
 export function LiveActivity({ activity, patientId, gentle, onStart, onFinish, useChoices }: {
   activity: VoiceActivityId
   patientId: string

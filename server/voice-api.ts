@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { raw, Router, type RequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
-import { ApiError, choice, integer, object } from './api-validation.ts'
+import { ApiError, choice, integer, object, uuid } from './api-validation.ts'
 import { checkClip, maxClipSize, replyTo, sarvamKey, synthesize, transcribe, voices, voicePaces, type VoiceLanguage, type VoicePace } from './sarvam-voice.ts'
 
 import { activityPrompts, voiceActivityIds, type VoiceActivityId } from './activity-prompts.ts'
+import { storyLanguageNotice, storySections } from './story-sections.ts'
 import { database } from './database.ts'
 
 export const voiceApi = Router()
@@ -35,6 +36,12 @@ const limit = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: 'draft-8', legacyHeaders: false,
   keyGenerator: (_req, res) => res.locals.user.id,
   handler: (_req, _res, next) => next(new ApiError(429, 'Please take a short break before trying voice again.')),
+})
+
+const narrationLimit = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 24, standardHeaders: 'draft-8', legacyHeaders: false,
+  keyGenerator: (_req, res) => res.locals.user.id,
+  handler: (_req, _res, next) => next(new ApiError(429, 'Please take a short break before listening again.')),
 })
 
 function useVoice(operation: (req: Parameters<RequestHandler>[0], res: Parameters<RequestHandler>[1], key: string, signal: AbortSignal) => Promise<void>): RequestHandler {
@@ -68,6 +75,18 @@ async function getActivityPrompt(body: Record<string, unknown>, language: VoiceL
   return { prompt: activityPrompts[language][id][round], unclear: activityPrompts[language].unclear }
 }
 
+async function storyForVoice(patient: string, storyId: unknown) {
+  const { rows: [story] } = await database.query<{ content: string; language: VoiceLanguage }>(`
+    SELECT s.content, s.language FROM stories s
+    LEFT JOIN patient_story_preferences p ON p.patient_id=$1
+    WHERE s.id=$2 AND (s.patient_id IS NULL OR s.patient_id=$1) AND s.enabled
+      AND NOT (s.id = ANY(COALESCE(p.disabled_story_ids, '{}'::uuid[])))
+  `, [patient, uuid(storyId, 'story ID')])
+  if (!story) throw new ApiError(404, 'Story is unavailable.')
+  if (story.content.length > 12000) throw new ApiError(422, 'Story text is too long for narration.')
+  return story
+}
+
 voiceApi.get('/', (_req, res) => res.json({ data: { available: !!sarvamKey() } }))
 
 voiceApi.post('/activity-prompt', limit, useVoice(async (req, res, key, signal) => {
@@ -79,6 +98,18 @@ voiceApi.post('/activity-prompt', limit, useVoice(async (req, res, key, signal) 
   if (!res.destroyed) res.json({ data: { audio } })
 }))
 
+voiceApi.post('/story-narration', narrationLimit, useVoice(async (req, res, key, signal) => {
+  const body = object(req.body)
+  const language = choice(body, 'language', Object.keys(voices)) as VoiceLanguage
+  const pace = choice(body, 'pace', Object.keys(voicePaces)) as VoicePace
+  const story = await storyForVoice(res.locals.patientId, body.storyId)
+  const sections = storySections(story.content)
+  const section = integer(body, 'section', 0, sections.length - 1)
+  const unavailable = story.language !== language
+  const audio = await synthesize(unavailable ? storyLanguageNotice[language] : sections[section], language, pace, key, signal, 'mp3')
+  if (!res.destroyed) res.json({ data: { audio, unavailable } })
+}))
+
 voiceApi.post('/turn', limit, raw({ type: 'audio/wav', limit: maxClipSize, inflate: false }), useVoice(async (req, res, key, signal) => {
   if (!req.is('audio/wav')) throw new ApiError(415, 'Send an audio/wav recording.')
   const language = choice(req.query, 'language', Object.keys(voices)) as VoiceLanguage
@@ -87,17 +118,28 @@ voiceApi.post('/turn', limit, raw({ type: 'audio/wav', limit: maxClipSize, infla
   const activity = req.query.activity === undefined ? undefined : await getActivityPrompt({
     activity: req.query.activity, round: typeof req.query.round === 'string' && /^[01]$/.test(req.query.round) ? Number(req.query.round) : NaN,
   }, language, res.locals.patientId)
+  if (activity && req.query.storyId !== undefined) throw new ApiError(400, 'Choose one voice context.')
+  let context: Parameters<typeof replyTo>[5] = activity
+  if (req.query.storyId !== undefined) {
+    const story = await storyForVoice(res.locals.patientId, req.query.storyId)
+    if (story.language !== language) throw new ApiError(422, 'Story discussion requires the story language.')
+    const sections = storySections(story.content)
+    const section = integer({
+      section: typeof req.query.section === 'string' && /^\d{1,3}$/.test(req.query.section) ? Number(req.query.section) : NaN,
+    }, 'section', 0, sections.length - 1)
+    context = { kind: 'story', prompt: sections[section], unclear: activityPrompts[language].unclear }
+  }
   let transcript = ''
   try {
     transcript = await transcribe(clip, language, key, signal)
   } catch (error) {
-    if (!(activity && error instanceof ApiError && error.status === 422)) throw error
+    if (!(context && error instanceof ApiError && error.status === 422)) throw error
   }
-  const preferredName = activity ? '' : res.locals.patient.profile?.preferredName?.slice(0, 100) || ''
-  const reply = transcript ? await replyTo(transcript, language, preferredName, key, signal, activity) : activity!.unclear
+  const preferredName = context ? '' : res.locals.patient.profile?.preferredName?.slice(0, 100) || ''
+  const reply = transcript ? await replyTo(transcript, language, preferredName, key, signal, context) : context!.unclear
   const audio = await synthesize(reply, language, pace, key, signal).catch(() => null)
   if (res.destroyed) return
-  if (activity) {
+  if (context) {
     res.json({ data: { reply, audio } })
     return
   }

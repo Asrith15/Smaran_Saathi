@@ -1,3 +1,5 @@
+import { LiveStory } from './live-story'
+import { usePatientVoice } from './voice-client'
 import { usePatientLanguage } from './patient-language'
 import { VoiceAnswer } from './patient-voice'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -213,7 +215,7 @@ export function PatientStories({ library }: { library: StoryLibrary }) {
     .sort((a, b) => priority(b) - priority(a))
   return <main className="container patient-family patient-stories">
     <Brand />
-    <PageHeader title={t('Stories')} description={t('Choose a story you’d like to read or try in the demo player.')} />
+    <PageHeader title={t('Stories')} description={t('Choose a story to listen to or read.')} />
     {stories.length ? <ul className="family-grid">{stories.map(story => <li className="card family-card" key={story.id}>
       <Link className="story-card-link" to={story.id}>
         <StoryIllustration story={story} />
@@ -228,8 +230,10 @@ export function PatientStories({ library }: { library: StoryLibrary }) {
   </main>
 }
 
-function StoryPlayer({ story, onPlay }: { story: Story; onPlay: (story: Story) => void }) {
+function StoryPlayer({ story, onPlay, patientId, gentle }: { story: Story; onPlay: (story: Story) => void; patientId?: string; gentle: boolean }) {
   const { t } = usePatientLanguage()
+  const available = usePatientVoice(patientId)
+  const live = available && patientId
   const sections = story.content.split(/\n\s*\n/)
   const [section, setSection] = useState(0)
   const [slow, setSlow] = useState(false)
@@ -268,53 +272,56 @@ function StoryPlayer({ story, onPlay }: { story: Story; onPlay: (story: Story) =
     <Card className="panel story-player">
       <StoryIllustration story={story} />
       <h2>{t('Story player')}</h2>
-      <Badge>{t('Voice demo')}</Badge>
-      <div className="action-row">
-        <button ref={playButton} type="button" className="button schedule-action" disabled={state === 'playing'} onClick={() => {
-          if (state !== 'paused') {
-            onPlay(story)
-            setSection(0)
-          }
-          setReplay(0)
-          changeState('playing')
-        }}>{t(state === 'paused' ? 'Resume' : 'Play')}</button>
-        <button ref={pauseButton} type="button" className="button button-secondary schedule-action" disabled={state !== 'playing'} onClick={() => changeState('paused')}>{t('Pause')}</button>
-        <button type="button" className="button button-secondary schedule-action" disabled={state === 'ready'} onClick={() => {
-          if (state === 'stopped') onPlay(story)
-          setReplay(value => value + 1)
-          setState('playing')
-        }}>{t('Repeat')}</button>
-        <button type="button" className="button button-secondary" aria-pressed={slow} onClick={() => setSlow(value => !value)}>{t('Speak slower')}</button>
-        <button type="button" className="button button-secondary schedule-action" disabled={state === 'ready' || state === 'stopped'} onClick={() => {
-          setReplay(0)
-          setSection(0)
-          changeState('stopped')
-        }}>{t('Stop')}</button>
-      </div>
-      <p role="status"><span key={replay}>{state === 'playing' ? (replay ? 'Repeating this section (demo).' : 'Playing (demo).')
-        : state === 'paused' ? 'Paused.' : state === 'stopped' ? 'Stopped.' : 'Ready to play.'}</span></p>
-      {state === 'playing' || state === 'paused' ? <div className="patient-voice-stack">
-        <p>{t('Narration preview')}{slow ? ` · ${t('Slow pace')}` : ''}</p>
-        <p className="story-narration" lang={languageTags[story.language]}>{sections[section]}</p>
-        {section < sections.length - 1 && <button type="button" className="button button-secondary" onClick={() => {
-          setSection(value => value + 1)
-          setReplay(0)
-        }}>{t('Next section')}</button>}
-      </div> : null}
+      {live ? <LiveStory story={story} patientId={patientId} gentle={gentle} onPlay={onPlay} />
+        : available === null ? <p role="status">{t('Loading story')}</p> : <>
+          <Badge>{t('Voice demo')}</Badge>
+          <div className="action-row">
+            <button ref={playButton} type="button" className="button schedule-action" disabled={state === 'playing'} onClick={() => {
+              if (state !== 'paused') {
+                onPlay(story)
+                setSection(0)
+              }
+              setReplay(0)
+              changeState('playing')
+            }}>{t(state === 'paused' ? 'Resume' : 'Play')}</button>
+            <button ref={pauseButton} type="button" className="button button-secondary schedule-action" disabled={state !== 'playing'} onClick={() => changeState('paused')}>{t('Pause')}</button>
+            <button type="button" className="button button-secondary schedule-action" disabled={state === 'ready'} onClick={() => {
+              if (state === 'stopped') onPlay(story)
+              setReplay(value => value + 1)
+              setState('playing')
+            }}>{t('Repeat')}</button>
+            <button type="button" className="button button-secondary" aria-pressed={slow} onClick={() => setSlow(value => !value)}>{t('Speak slower')}</button>
+            <button type="button" className="button button-secondary schedule-action" disabled={state === 'ready' || state === 'stopped'} onClick={() => {
+              setReplay(0)
+              setSection(0)
+              changeState('stopped')
+            }}>{t('Stop')}</button>
+          </div>
+          <p role="status"><span key={replay}>{state === 'playing' ? (replay ? 'Repeating this section (demo).' : 'Playing (demo).')
+            : state === 'paused' ? 'Paused.' : state === 'stopped' ? 'Stopped.' : 'Ready to play.'}</span></p>
+          {state === 'playing' || state === 'paused' ? <div className="patient-voice-stack">
+            <p>{t('Narration preview')}{slow ? ` · ${t('Slow pace')}` : ''}</p>
+            <p className="story-narration" lang={languageTags[story.language]}>{sections[section]}</p>
+            {section < sections.length - 1 && <button type="button" className="button button-secondary" onClick={() => {
+              setSection(value => value + 1)
+              setReplay(0)
+            }}>{t('Next section')}</button>}
+          </div> : null}
+      </>}
     </Card>
     <Card className="panel story-reading"><details><summary>{t('Read story text')}</summary><StoryText story={story} /></details></Card>
-    <Card className="panel patient-voice-stack">
+    {available === false && <Card className="panel patient-voice-stack">
       <h2>{t('Talk about the story')}</h2>
       <VoiceAnswer label="Ask about this story" response={() => 'We can take a quiet moment with the story. You can listen again or choose another whenever you like.'} />
-    </Card>
+    </Card>}
     <ButtonLink to="/patient/stories" secondary>{t('Choose another story')}</ButtonLink>
     <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
   </main>
 }
 
-export function PatientStory({ library, onPlay }: { library: StoryLibrary; onPlay: (story: Story) => void }) {
+export function PatientStory({ library, onPlay, patientId, gentle = false }: { library: StoryLibrary; onPlay: (story: Story) => void; patientId?: string; gentle?: boolean }) {
   const { storyId } = useParams()
   const story = libraryStories(library).find(entry => entry.id === storyId)
   if (!story || story.enabled === false || library.disabled.includes(story.id)) return <Navigate to="/patient/stories" replace />
-  return <StoryPlayer key={story.id} story={story} onPlay={onPlay} />
+  return <StoryPlayer key={`${patientId ?? 'demo'}-${story.id}`} patientId={patientId} gentle={gentle} story={story} onPlay={onPlay} />
 }

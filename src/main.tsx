@@ -200,7 +200,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
         <Route path="activities" element={<PatientActivities catalog={connectedPatient ? data?.catalog : undefined} settings={patientActivities} />} />
         <Route path="activities/:activityId" element={<PatientActivity patientId={connectedPatient?.id} gentle={connectedPatient?.profile?.voiceSpeed === 'Slow'} catalog={connectedPatient ? data?.catalog : undefined} settings={patientActivities} onPlay={recordPlay} />} />
         <Route path="stories" element={<PatientStories library={patientLibrary} />} />
-        <Route path="stories/:storyId" element={<PatientStory library={patientLibrary} onPlay={recordStoryPlay} />} />
+        <Route path="stories/:storyId" element={<PatientStory patientId={connectedPatient?.id} gentle={connectedPatient?.profile?.voiceSpeed === 'Slow'} library={patientLibrary} onPlay={recordStoryPlay} />} />
         <Route path="today" element={<PatientToday schedule={patientSchedule ?? emptySchedule} timeZone={scheduleTimezone(demoPatient)} />} />
         <Route path="family" element={<PatientFamily family={patientFamily ?? emptyFamily} />} />
       </Route>

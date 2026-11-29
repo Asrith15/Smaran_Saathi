@@ -1,4 +1,5 @@
-import { LiveActivity, useActivityVoice } from './live-activities'
+import { LiveActivity } from './live-activities'
+import { usePatientVoice } from './voice-client'
 import type { CatalogEntry } from './api-data'
 import { usePatientLanguage } from './patient-language'
 import { VoiceAnswer, VoicePreview } from './patient-voice'
@@ -241,7 +242,7 @@ function ActivitySession({ activity, settings, onPlay, patientId, gentle }: {
   const { t } = usePatientLanguage()
   const [phase, setPhase] = useState<'ready' | 'playing' | 'finished'>('ready')
   const [round, setRound] = useState(0)
-  const available = useActivityVoice(patientId)
+  const available = usePatientVoice(patientId)
   const [choices, setChoices] = useState(false)
   const live = patientId && available && !choices
   const panelTitle = useRef<HTMLHeadingElement>(null)

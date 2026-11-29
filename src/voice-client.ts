@@ -1,7 +1,7 @@
-import { useRef } from 'react'
-import { RequestError } from './api-data'
+import { useEffect, useRef, useState } from 'react'
+import { RequestError, request } from './api-data'
 
-export type AudioData = { mimeType: 'audio/wav'; base64: string }
+export type AudioData = { mimeType: 'audio/wav' | 'audio/mpeg'; base64: string }
 export type Turn = { transcript: string; reply: string; audio: AudioData | null; replay: string }
 
 export async function sendRecording<T = Turn>(path: string, clip: Blob, signal: AbortSignal) {
@@ -49,5 +49,24 @@ export function useVoicePlayback() {
     try { await media.play() } catch { finish(failed) }
   }
 
-  return { play, stop, isPlaying: () => current.current !== null }
+  return {
+    play, stop, isPlaying: () => current.current !== null,
+    pause: () => current.current?.media.pause(),
+    resume: () => current.current?.media.play(),
+    setRate: (rate: number) => { if (current.current) current.current.media.playbackRate = rate },
+  }
+}
+
+export function usePatientVoice(patientId?: string) {
+  const [available, setAvailable] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!patientId) return
+    const controller = new AbortController()
+    request<{ available: boolean }>(`/patients/${patientId}/voice`, undefined,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
+      .then(result => { if (!controller.signal.aborted) setAvailable(result.available) })
+      .catch(() => { if (!controller.signal.aborted) setAvailable(false) })
+    return () => controller.abort()
+  }, [patientId])
+  return patientId ? available : false
 }
