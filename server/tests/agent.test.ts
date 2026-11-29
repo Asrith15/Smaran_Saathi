@@ -1,3 +1,4 @@
+import { photoColumns } from '../photo-content.ts'
 import { agentDestination } from '../../src/agent-navigation.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -98,4 +99,11 @@ test('client navigation rejects arbitrary destinations and checks role and resou
     assert.equal(agentDestination('patient', { kind: 'page', target }), undefined)
     assert.equal(agentDestination('patient', { kind: 'story', target }), undefined)
   }
+})
+
+test('image storage rejects mismatched formats, unsafe media, and missing bytes', () => {
+  assert.throws(() => photoColumns({ type: 'image/png', base64: 'aGVsbG8=' }), { status: 400 })
+  assert.throws(() => photoColumns({ type: 'image/svg+xml', base64: 'PHN2Zz4=' }), { status: 400 })
+  assert.throws(() => photoColumns({ type: 'image/webp', base64: '' }), { status: 400 })
+  assert.deepEqual(photoColumns(null), { image_bytes: null, image_type: null, image_version: null })
 })

@@ -8,7 +8,7 @@ import { sendRecording, useVoicePlayback, type AudioData } from './voice-client'
 import { startRecording, type VoiceRecording } from './voice-recording'
 
 type Phase = 'Ready' | 'Loading story' | 'Speaking' | 'Paused' | 'Finished' | 'Allow microphone' | 'Listening' | 'Discussing' | 'Error'
-const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Kannada: 'kn', Telugu: 'te', Malayalam: 'ml' }
+const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Kannada: 'kn', Telugu: 'te', Malayalam: 'ml', Bengali: 'bn' }
 
 export function LiveStory({ story, patientId, gentle, onPlay, autoStart }: {
   story: Story

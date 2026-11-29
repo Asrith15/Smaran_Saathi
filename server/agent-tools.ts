@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { ApiError, activityCategories, bool, choice, choices, invalid, languages, object, text, weekdays } from './api-validation.ts'
-import { activityIds, caregiverPages, listNames, patientPages, profileFields, scheduleNames } from './agent-schema.ts'
+import { activityIds, caregiverPages, listNames, patientPages, patientIdentityFields, profileFields, scheduleNames } from './agent-schema.ts'
 import { database } from './database.ts'
 import { deleteResource, getResource, listResource, resourceNames, saveResource, scheduleCategories, validateResource, type ResourceName } from './patient-resources.ts'
 import { getPatient } from './patients-repository.ts'
@@ -10,14 +10,15 @@ import { remindersForToday } from './schedule-voice.ts'
 import type { AgentCall } from './agent-provider.ts'
 
 export type AgentRole = 'caregiver' | 'patient'
-export type AgentContext = { role: AgentRole; patientId: string; userId: string; language: string; now: Date; localDate?: string }
-export type AgentEvent = { kind: 'page' | 'activity' | 'story'; target: string }
+export type AgentContext = { role: AgentRole; patientId: string; userId: string; language: string; now: Date; localDate?: string; voice?: boolean }
+export type AgentEvent = { kind: 'page' | 'activity' | 'story' | 'interface' | 'language' | 'photo'; target: string }
 type Row = Record<string, unknown>
 export type Outcome = { tool: string; status: 'success' | 'clarification' | 'confirmation' | 'failed' | 'skipped'; message: string; rows?: string[]; changed?: boolean; speech?: string }
 type Confirmation = { id: string; summary: string; expires: number; execute: () => Promise<Outcome> }
 type ScheduleName = typeof scheduleNames[number]
 type ScheduleDraft = { resource: ScheduleName; operation: 'create' | 'update'; title?: string; input: Row; id?: string }
-export type AgentContextState = { drafts?: ScheduleDraft[]; lastSchedule?: { resource: ScheduleName; id: string }; lastStory?: string; event?: AgentEvent; confirmation?: Confirmation }
+export type AgentContextState = { drafts?: ScheduleDraft[]; lastSchedule?: { resource: ScheduleName; id: string }; lastStory?: string; lastFamily?: string;
+  recordDraft?: { resource: 'family' | 'photos' | 'stories'; fields: Row }; event?: AgentEvent; confirmation?: Confirmation }
 
 function only(input: unknown, keys: readonly string[]) {
   const fields = object(input, 'tool arguments')
@@ -69,9 +70,16 @@ async function matchRecord(resource: ResourceName, patientId: string, target: st
   return matches[0]
 }
 
+function occursOn(row: Row, date: string) {
+  const recurrence = object(row.recurrence)
+  const weekday = weekdays[(new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7]
+  return recurrence.kind === 'daily' || recurrence.date === date ||
+    (recurrence.days as string[] | undefined)?.includes(weekday)
+}
+
 async function scheduleChange(input: unknown, context: AgentContext, state: AgentContextState, today: string): Promise<Outcome> {
   const tool = 'schedule_change'
-  const args = only(input, ['resource', 'operation', 'title', 'time', 'recurrence', 'date', 'days', 'category', 'description', 'enabled', 'voice', 'visual'])
+  const args = only(input, ['resource', 'operation', 'title', 'time', 'matchDate', 'matchPeriod', 'recurrence', 'date', 'days', 'category', 'description', 'enabled', 'voice', 'visual'])
   const operation = choice(args, 'operation', ['create', 'update', 'correct'])
   const previous = operation === 'correct' ? state.drafts?.[0] ?? state.lastSchedule : undefined
   if (operation === 'correct' && !previous) return clarify(tool, 'Which routine or reminder would you like to change?')
@@ -80,9 +88,21 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
   const mode = previous && 'operation' in previous ? previous.operation : operation === 'create' ? 'create' : 'update'
   const priorInput = previous && 'input' in previous ? previous.input : {}
   const title = text(args, 'title', 100) || (previous && 'title' in previous ? previous.title : undefined)
-  if (!title && !previous?.id) return clarify(tool, 'What is the name of the routine or reminder?')
-  const existing = previous?.id ? await getResource(resource, context.patientId, previous.id)
+  const date = args.matchDate === undefined ? undefined : dateFrom(text(args, 'matchDate', 10, true), today)
+  const period = args.matchPeriod === undefined ? undefined : choice(args, 'matchPeriod', ['morning', 'afternoon', 'evening'])
+  if (!title && !previous?.id && !(mode === 'update' && date)) return clarify(tool, 'What is the name of the routine or reminder?')
+  let existing = previous?.id ? await getResource(resource, context.patientId, previous.id)
     : mode === 'update' && title ? await matchRecord(resource, context.patientId, title) : undefined
+  if (!existing && mode === 'update' && date) {
+    const matches = (await listResource(resource, context.patientId)).filter(row => {
+      const hour = Number(String(row.time).split(':')[0])
+      const part = hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'
+      return row.enabled && occursOn(row, date) && (!period || part === period)
+    })
+    if (matches.length !== 1) return clarify(tool, matches.length
+      ? 'Several schedule entries match. Which one do you mean?' : 'No schedule entry matches that date and time of day.')
+    existing = matches[0]
+  }
   const start = { ...existing, ...priorInput }
   if (existing && !['time', 'recurrence', 'date', 'days', 'description', 'category', 'enabled', 'voice', 'visual']
     .some(field => args[field] !== undefined)) return clarify(tool, 'What change should I make to that schedule entry?')
@@ -134,6 +154,13 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
       return complete(saved, 'That schedule entry already exists. I kept the existing record.')
     }
   }
+  if (existing && context.voice) {
+    return propose(state, tool, context.now, `Save these schedule details: ${summarize(resource, record)}?`, async () => {
+      const current = await getResource(resource, context.patientId, existing.id)
+      if (JSON.stringify(current) !== JSON.stringify(existing)) throw new ApiError(409, 'This entry changed. Ask again.')
+      return complete(await saveResource(resource, context.patientId, record, existing.id), 'Schedule entry updated.', true)
+    })
+  }
   const saved = await saveResource(resource, context.patientId, record, existing?.id)
   return complete(saved, existing ? 'Schedule entry updated.' : 'Schedule entry added.', true)
 }
@@ -165,6 +192,7 @@ const nextLabels: Record<string, [string, string]> = {
   Hindi: ['आपकी सूची में अगला काम', 'आज आपकी सूची में और कुछ नहीं है।'],
   Telugu: ['మీ షెడ్యూల్‌లో తదుపరిది', 'ఈ రోజు మీ షెడ్యూల్‌లో ఇంకేమీ లేదు.'],
   Kannada: ['ನಿಮ್ಮ ವೇಳಾಪಟ್ಟಿಯಲ್ಲಿ ಮುಂದಿನದು', 'ಇಂದು ನಿಮ್ಮ ವೇಳಾಪಟ್ಟಿಯಲ್ಲಿ ಇನ್ನೇನೂ ಇಲ್ಲ.'],
+  Bengali: ['আপনার সময়সূচিতে পরের কাজ', 'আজ আপনার সময়সূচিতে আর কিছু নেই।'],
   Malayalam: ['നിങ്ങളുടെ ഷെഡ്യൂളിൽ അടുത്തത്', 'ഇന്ന് നിങ്ങളുടെ ഷെഡ്യൂളിൽ മറ്റൊന്നുമില്ല.'],
 }
 
@@ -176,6 +204,18 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
   const zone = patient.profile?.timezone || 'Asia/Kolkata'
   const clock = scheduleClock(zone, now)
   switch (tool) {
+    case 'change_interface_language': {
+      const target = choice(only(input, ['language']), 'language', languages)
+      state.event = { kind: 'language', target }
+      return success(tool, 'Language changed.')
+    }
+    case 'go_back':
+    case 'sign_out': {
+      only(input, [])
+      if (tool === 'sign_out' && role !== 'caregiver') invalid('agent tool')
+      state.event = { kind: 'interface', target: tool === 'go_back' ? 'back' : 'logout' }
+      return success(tool, tool === 'go_back' ? 'Going back.' : 'Signing out.')
+    }
     case 'open_page': {
       const args = only(input, ['page'])
       const target = choice(args, 'page', role === 'patient' ? patientPages : caregiverPages)
@@ -183,16 +223,12 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       return success(tool, 'Opening the requested section.')
     }
     case 'read_schedule': {
-      const args = only(input, ['day'])
+      const args = only(input, ['day', 'category'])
       const day = text(args, 'day', 10, true)
       const date = dateFrom(day === 'next' ? 'today' : day, clock.date)
-      const weekday = weekdays[(new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7]
-      const matchesDay = (row: Row) => {
-        const recurrence = object(row.recurrence)
-        return row.enabled && (recurrence.kind === 'daily' || recurrence.date === date ||
-          (recurrence.days as string[] | undefined)?.includes(weekday))
-      }
-      const nextForPatient = role === 'patient' && day === 'next'
+      const category = args.category === undefined ? undefined : choice(args, 'category', scheduleCategories)
+      const matchesDay = (row: Row) => row.enabled && occursOn(row, date) && (!category || row.category === category)
+      const nextForPatient = role === 'patient' && day === 'next' && !category
       const [routines, reminders] = await Promise.all([
         listResource('routines', patientId),
         nextForPatient ? remindersForToday(patientId, clock).then(items => items.filter(item => item.state === 'open'))
@@ -243,14 +279,25 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
 
   if (role !== 'caregiver') invalid('agent tool')
   switch (tool) {
+    case 'open_photo_editor': {
+      const args = only(input, ['resource', 'target'])
+      const resource = choice(args, 'resource', ['family', 'photos']) as 'family' | 'photos'
+      const target = text(args, 'target', 160)
+      const row = target ? await matchRecord(resource, patientId, target)
+        : resource === 'family' && state.lastFamily ? await getResource(resource, patientId, state.lastFamily) : undefined
+      if (resource === 'family' && !row) return clarify(tool, 'Whose photo would you like to add?')
+      state.event = { kind: 'photo', target: row ? `${resource}:${row.id}` : 'photos:new' }
+      return success(tool, 'Choose a photo or take one with your device, then save the changes.')
+    }
     case 'schedule_change': return scheduleChange(input, context, state, clock.date)
     case 'list_records': {
-      const args = only(input, ['resource'])
+      const args = only(input, ['resource', 'search'])
       const resource = choice(args, 'resource', listNames)
+      const search = text(args, 'search', 150).toLowerCase()
       if (resource === 'profile') {
         const profile = patient.profile ?? {}
         const values = Object.fromEntries(['primaryLanguage', 'timezone', ...profileFields].map(key => [key, profile[key]]).filter(([, value]) => value !== undefined))
-        return success(tool, 'Saved patient preferences.', { rows: confirmationRows(values) })
+        return success(tool, 'Saved patient profile.', { rows: [String(patient.name), ...confirmationRows(values)] })
       }
       if (resource === 'activity_preferences') {
         const prefs = await getActivityPreferences(patientId)
@@ -264,7 +311,8 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
         return success(tool, 'Activity catalog.', { rows: rows.map(row => `${row.name} · ${row.enabled ? 'Enabled' : 'Disabled'}`) })
       }
       const name = resource as ResourceName
-      const records = await listResource(name, patientId)
+      const records = (await listResource(name, patientId)).filter(row => !search ||
+        [label(name, row), row.description, row.details, row.relationship].some(value => typeof value === 'string' && value.toLowerCase().includes(search)))
       return success(tool, records.length ? `Saved ${name} (${records.length}).` : `No ${name} are saved.`, {
         rows: records.slice(0, 40).map(row => {
           const details = name === 'family' || name === 'photos' ? [row.description, row.details].filter(Boolean) : []
@@ -289,8 +337,12 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const args = only(input, ['resource', 'target', 'fields'])
       const resource = choice(args, 'resource', ['family', 'photos', 'stories']) as keyof typeof recordFields
       const target = text(args, 'target', 160)
-      const fields = only(args.fields, recordFields[resource])
-      if (!Object.keys(fields).length) return clarify(tool, 'What information would you like to save?')
+      const incoming = only(args.fields, recordFields[resource])
+      const draft = !target && state.recordDraft?.resource === resource ? state.recordDraft : undefined
+      const fields = { ...draft?.fields, ...incoming }
+      for (const [key, value] of Object.entries(fields)) {
+        if (!(typeof value === 'string' && value.length <= 12000) && typeof value !== 'boolean' && typeof value !== 'number') invalid(key)
+      }
       const row = target ? await matchRecord(resource, patientId, target) : undefined
       if (row?.sample) throw new ApiError(400, 'The shared sample is read-only.')
       const defaults = resource === 'stories' ? { minutes: 1, illustration: false, enabled: true } : {}
@@ -300,30 +352,42 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
         record.familyMemberId = member ? (await matchRecord('family', patientId, member)).id : null
       }
       for (const field of resource === 'family' ? ['name', 'relationship'] : resource === 'photos' ? ['album'] : ['title', 'content', 'category', 'language']) {
-        if (!record[field]) return clarify(tool, `What should I use for the ${field}?`)
+        if (!record[field]) {
+          if (!target) state.recordDraft = { resource, fields }
+          return clarify(tool, field === 'name' ? 'What is their name?' : field === 'relationship' ? 'How are they related to the patient?' : `What should I use for the ${field}?`)
+        }
       }
       validateResource(resource, record)
-      return propose(state, tool, now, row ? `Update ${label(resource, row)}?` : `Create this ${resource === 'photos' ? 'photo entry' : resource === 'family' ? 'family record' : 'story'}?`, async () => {
+      if (!target) state.recordDraft = { resource, fields }
+      const summary = resource === 'family' ? `Save ${record.name} as ${record.relationship}?`
+        : row ? `Update ${label(resource, row)}?` : `Create this ${resource === 'photos' ? 'photo entry' : 'story'}?`
+      return propose(state, tool, now, summary, async () => {
         if (row) {
           const current = await getResource(resource, patientId, row.id)
           if (JSON.stringify(current) !== JSON.stringify(row)) throw new ApiError(409, 'This record changed. Request the edit again.')
         }
         const saved = await saveResource(resource, patientId, record, row?.id)
-        return success(tool, row ? 'Record updated.' : 'Record created.', { changed: true, rows: [summarize(resource, saved)] })
+        state.recordDraft = undefined
+        if (resource === 'family') state.lastFamily = saved.id
+        return success(tool, row ? 'Record updated.' : 'Record created.', {
+          changed: true, rows: [summarize(resource, saved)],
+          speech: resource === 'family' ? 'Family member saved. You can ask me to open the photo controls.' : undefined,
+        })
       }, confirmationRows(fields))
     }
     case 'set_profile': {
       const args = only(input, ['language', 'fields'])
-      const fields = args.fields === undefined ? {} : only(args.fields, profileFields)
+      const fields = args.fields === undefined ? {} : only(args.fields, [...profileFields, ...patientIdentityFields, 'preferredName', 'gender', 'timezone'])
       const primary = args.language === undefined ? undefined : choice(args, 'language', languages)
       if (!primary && !Object.keys(fields).length) return clarify(tool, 'Which patient preference would you like to change?')
       function changes(current: Row) {
-        const profile = { ...object(current.profile), ...fields }
+        const { name, age, city, ...preferences } = fields
+        const profile = { ...object(current.profile), ...preferences }
         if (primary) {
           profile.primaryLanguage = primary
           profile.additionalLanguages = (profile.additionalLanguages as string[]).filter(value => value !== primary)
         }
-        return { ...current, profile }
+        return { ...current, ...(name !== undefined && { name }), ...(age !== undefined && { age }), ...(city !== undefined && { city }), profile }
       }
       profileValues(changes(patient))
       return propose(state, tool, now, 'Update these patient preferences?', async () => {

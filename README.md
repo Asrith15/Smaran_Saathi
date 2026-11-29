@@ -19,7 +19,7 @@ The first start downloads the Node.js, PostgreSQL, and Nginx images and the npm 
 | `/admin/login` | `admin@smaransaathi.demo` | `Admin@123` |
 | `/caregiver/login` | `caregiver@smaransaathi.demo` | `Caregiver@123` |
 
-Each login page shows **Demo Credentials for Evaluators** and a **Use Demo Credentials** button. On the Caregiver page, choose a spoken-guidance language (English, Tamil, Telugu, Malayalam, Kannada, Hindi, or Bengali), allow microphone access, and select **Open caregiver demo by voice**. Say “Open caregiver demo” or the equivalent prompt in the selected language. Voice login recognizes only the demo request in the browser; it does not ask for or send passwords to Sarvam or an AI service. Browser speech recognition and speech output support vary; the credential autofill remains available.
+Each login page displays **Use Demo Credentials**. Local voice entry is optional and uses Sarvam and Gemini for language selection and sign-in requests. Enable it by following the [voice-first access guide](docs/voice-access.md). Passwords and passkey responses go only to the authentication API.
 
 Patient Demo is available from the home page and uses fictional sample records. PostgreSQL records and uploaded family photos are retained in Docker named volumes across ordinary restarts. Stop the app with `docker compose down` and restart it with `docker compose up -d`. **Do not use `docker compose down --volumes` for a routine restart**; deleting volumes permanently removes demo records, edits, reminders, sessions, and photos.
 
@@ -28,6 +28,8 @@ The voice/agent integrations need their own valid provider keys for live AI; lea
 ## AI agent
 
 Open the caregiver overview or the assigned Patient Mode preview to use the role-aware Gemini agent. Follow the [agent setup and test guide](docs/agent.md) for the server-only keys, supported actions, and fictional-data requirement.
+
+For evaluator voice entry, device sign-in, protected photo storage, and the remaining voice coverage, see the [voice-first access guide](docs/voice-access.md).
 
 ## Run from source for development
 
@@ -62,15 +64,20 @@ Use Node.js 22.12 or later and Docker with the Compose plugin. Run these command
 ```sh
 npm ci
 cp .env.example .env
-# Set POSTGRES_PASSWORD in .env before continuing.
-docker compose up -d --wait postgres
+# Choose a local POSTGRES_PASSWORD and POSTGRES_PORT in .env before continuing.
+docker compose -f compose.yaml -f - up -d --wait postgres <<'YAML'
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+YAML
 npm run server:dev
 ```
 
 In another terminal, run `curl -i http://127.0.0.1:3001/api/health`.
 A successful database query returns HTTP 200 with `{"status":"ok","database":"connected"}`.
 An unavailable database returns HTTP 503 with `{"status":"degraded","database":"unavailable"}`.
-The database port is bound to localhost. If it is already in use, change `POSTGRES_PORT` in `.env` before starting Compose.
+The development override publishes the database on localhost. If that port is already in use, change `POSTGRES_PORT` in `.env` before starting Compose.
 
 For compiled execution, run `npm run server:build` and then `npm run server:start`.
 Stop the API with Ctrl+C and stop PostgreSQL with `docker compose down`. The named volume retains the local database.
@@ -101,10 +108,11 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 ## Manual local staff sign-in and patient demo
 
 1. Start PostgreSQL, then run `npm run db:migrate` and `npm run db:seed`.
-2. In a local-only `.env`, set `AUTH_ALLOW_DEMO_SETUP=true` and configure demo passwords. The explicit local setup hashes passwords and fills only missing demo-account hashes; it never replaces an existing password and refuses to run with `NODE_ENV=production`.
+2. In a local-only `.env`, set `EVALUATION_MODE=true` and `AUTH_ALLOW_DEMO_SETUP=true`, then configure demo passwords. The explicit local setup hashes passwords and fills only missing demo-account hashes; it never replaces an existing password and refuses to run with `NODE_ENV=production`.
+3. Run `npm run auth:setup-demo`.
 4. Run `npm run server:dev` and `npm run dev` in separate terminals and open the Vite URL. Sign in on the matching Admin or Caregiver login page. Vite proxies `/api` to loopback using `SERVER_PORT` (default 3001).
 
-Admin can create, edit, or deactivate caregivers, reset their passwords, and update a patient's single assignment through the current UI. Caregivers can read and update assigned patients only. A signed-in caregiver opening Patient Mode sees the seeded demo patient if assigned to them, otherwise their first assigned patient. With no caregiver session or assigned patient, Patient Mode uses fictional bundled content. The Companion, activities, stories, and Family & Photos can use live voice after server-side Sarvam setup. Photo references are metadata and appear as placeholders.
+Admin can create, edit, or deactivate caregivers, reset their passwords, and update a patient's single assignment through the current UI. Caregivers can read and update assigned patients only. A signed-in caregiver opening Patient Mode sees the seeded demo patient if assigned to them, otherwise their first assigned patient. With no caregiver session or assigned patient, Patient Mode uses fictional bundled content. The Companion, activities, stories, and Family & Photos can use live voice after server-side Sarvam setup. Assigned caregivers can upload and replace family images in PostgreSQL. Records without an uploaded image show a placeholder.
 
 ### Session and deployment settings
 
@@ -170,6 +178,7 @@ The Companion calls Sarvam's [STT REST API](https://docs.sarvam.ai/api-reference
 | Telugu | `te-IN` | `kavitha_te_conversation` |
 | Kannada | `kn-IN` | `chaitra_kn_conversation` |
 | Malayalam | `ml-IN` | `simran_en_conversation` (multilingual synthesis; the catalog has no dedicated Malayalam persona) |
+| Bengali | `bn-IN` | `simran_en_conversation` (multilingual synthesis) |
 
 All voice routes require a current caregiver session, the requested patient assignment, and the existing origin check on writes.
 
@@ -186,7 +195,7 @@ Audio and text are sent to Sarvam for processing. The chat request includes only
 
 ### Sarvam Activities local smoke test
 
-In the same signed-in caregiver preview, open **Patient Demo → Try an activity**. Picture Matching, Story Completion, Everyday Objects, and Gentle Recall each have two short spoken prompts in Tamil, English, Hindi, Telugu, Kannada, and Malayalam. They use the same Sarvam models and language/voice mappings as the Companion.
+In the same signed-in caregiver preview, open **Patient Demo → Try an activity**. Picture Matching, Story Completion, Everyday Objects, and Gentle Recall each have two short spoken prompts in Tamil, English, Hindi, Telugu, Kannada, Malayalam, and Bengali. They use the same Sarvam models and language/voice mappings as the Companion.
 
 1. Choose **Everyday Objects → Start activity** to hear the first prompt. Tap **Tap to talk**, say how someone could use a cup, then tap **Stop and send**.
 2. Listen to the reply and choose **Next prompt** for the umbrella. An unclear answer offers a gentle option to repeat the prompt or move on.
@@ -199,7 +208,7 @@ In the same signed-in caregiver preview, open **Patient Demo → Try an activity
 
 With the same server-side Sarvam key and assigned caregiver session, open **Patient Demo → Choose a story**. Choose a story in the selected patient language. For example, choose English and open **Two Paper Boats**, or choose Tamil and open **மல்லிகை மலர்ந்த காலை**. Tap **Play**, then try **Pause**, **Resume**, **Repeat section**, **Repeat story**, **Speak slower**, and **Stop**. On a longer story, the next section begins after the current audio ends. While paused or after the story ends, **Ask about this story** offers optional voice discussion. Story text stays available under **Read story text**.
 
-Custom and sample stories use the saved wording and language. The six patient languages use the same verified Bulbul v4 Flash speaker mappings above. When the selected patient language differs from the story's saved language, the player shows a notice in the selected language and can speak that notice. The patient can read the original story, choose another, or explicitly change their language. Story text is never automatically translated or narrated in a different language. Signed-out and unconfigured sessions retain the simulated player.
+Custom and sample stories use the saved wording and language. The seven patient languages use the Bulbul v4 Flash speaker mappings above. When the selected patient language differs from the story's saved language, the player shows a notice in the selected language and can speak that notice. The patient can read the original story, choose another, or explicitly change their language. Story text is never automatically translated or narrated in a different language. Signed-out and unconfigured sessions retain the simulated player.
 
 - `POST /api/patients/:patientId/voice/story-narration` accepts JSON `{storyId,section,language,pace}`. It returns `{data:{audio,unavailable}}`. The section is zero-based. Each request synthesizes at most 1,800 characters of saved story text as MP3. A language mismatch synthesizes only the spoken notice and sets `unavailable` to true.
 - `POST /api/patients/:patientId/voice/turn` accepts the same short WAV input as the Companion, with `storyId` and `section` alongside the existing `language` and `pace` query parameters. It returns `{data:{reply,audio}}`. The discussion uses the transcript and the current excerpt, without patient profile context.
@@ -211,7 +220,7 @@ Both routes require the assigned caregiver session, a story available to that pa
 
 Use the same server-side Sarvam key and sign in as the assigned caregiver. Open **Patient Demo → See my family**, then select **Open voice details** on a member or photo. Use **Hear family details** or **Hear photo details**, ask a question aloud, and tap **Stop and send**. Try a question about a saved fact and one about a fact the caregiver did not enter. The app can speak the saved fact or say the information is unavailable. **Repeat response** replays cached audio and **Speak slower** adjusts playback locally. Stop, close the voice details, or leave the page at any time.
 
-The selected language determines the Sarvam voice and spoken labels for all six supported languages. Names, captions, and details remain in the wording entered by the caregiver. The app does not translate them. If voice playback fails, the saved text remains available. Photos still use the existing metadata placeholders. The voice service receives no image, storage reference, linked-person ID, or patient profile.
+The selected language determines the Sarvam voice and spoken labels for all seven configured languages. Names, captions, and details remain in the wording entered by the caregiver. The app does not translate them. If voice playback fails, the saved text remains available. Records with uploaded images render them only in the authorized gallery. The voice service receives no image, storage reference, linked-person ID, or patient profile.
 
 - `POST /api/patients/:patientId/voice/family-details` accepts JSON `{familyType,familyId,language,pace}`, where the type is `member` or `photo`. It reads back only fields saved on that record.
 - `POST /api/patients/:patientId/voice/turn` also accepts `familyType` and `familyId` alongside `language` and `pace` for a short WAV question. The model can select a whole saved field or a complete sentence from it. The server checks that selection and produces the reply from the saved text or a localized missing-information message. Provider input is limited to the current question and the selected record's voice fields.
@@ -231,4 +240,4 @@ Open a reminder from the list to hear it. **Done** saves that occurrence for the
 - `POST /api/patients/:patientId/voice/schedule-readout` accepts `{mode,language,pace,reminderId?,date?}` and returns `{data:{reply,audio}}`. Modes are `today`, `next`, and `reminder`. The reminder mode requires the ID and current local date.
 - `POST /api/patients/:patientId/voice/turn` accepts `schedule=routine` or `schedule=reminder` in addition to the existing PCM WAV audio and language options. Reminder turns require `reminderId` and `date`. Replies include audio when available and the saved reminder state when applicable.
 
-All routes require the caregiver’s existing patient assignment and same-origin write protection. Voice uses the existing Sarvam models and six verified language/speaker mappings. Text controls and reminder state work with a configured backend even when Sarvam is off. Signed-out use retains the fictional demo. The database stores only the local-date reminder state, with no audio, questions, transcripts, or generated replies.
+All routes require the caregiver’s existing patient assignment and same-origin write protection. Voice uses the existing Sarvam models and seven configured language/speaker mappings. Text controls and reminder state work with a configured backend even when Sarvam is off. Signed-out use retains the fictional demo. The database stores only the local-date reminder state, with no audio, questions, transcripts, or generated replies.

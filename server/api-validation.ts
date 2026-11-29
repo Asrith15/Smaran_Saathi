@@ -7,7 +7,7 @@ export class ApiError extends Error {
   }
 }
 
-export const languages = ['English', 'Tamil', 'Hindi', 'Kannada', 'Telugu', 'Malayalam']
+export const languages = ['English', 'Tamil', 'Hindi', 'Kannada', 'Telugu', 'Malayalam', 'Bengali']
 export const storyCategories = ['Nature & Gardens', 'Animals & Birds', 'Everyday Life', 'Festivals & Culture', 'Gentle Folk Tales', 'Family-themed Fiction', 'Relaxing Bedtime Stories']
 export const activityCategories = ['Flowers', 'Fruits', 'Family', 'Music', 'Everyday objects', 'Gardening', 'Food', 'Festivals']
 export const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']

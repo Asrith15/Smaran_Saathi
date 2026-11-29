@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { unlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import express, { Router } from 'express'
+import { json, raw, Router, type RequestHandler } from 'express'
+import { photoColumns } from './photo-content.ts'
 import { database } from './database.ts'
 import { ApiError, bool, choice, choices, integer, invalid, languages, object, storyCategories, text, uuid, weekdays } from './api-validation.ts'
 
@@ -47,7 +47,7 @@ const resources = {
     table: 'family_members', order: 'created_at, id',
     select: `id, name, relationship, coalesce(preferred_name, '') AS "preferredName",
       coalesce(description, '') AS description, coalesce(details, '') AS details,
-      (photo_ref IS NOT NULL) AS "hasPhoto"`,
+      image_version AS "imageVersion", (image_version IS NOT NULL OR photo_ref IS NOT NULL) AS "hasPhoto"`,
     fields: body => ({
       name: text(body, 'name', 100, true), relationship: text(body, 'relationship', 100, true),
       preferred_name: text(body, 'preferredName', 100), description: text(body, 'description', 300), details: text(body, 'details', 1000),
@@ -57,7 +57,7 @@ const resources = {
     table: 'family_photos', order: 'created_at, id',
     select: `id, category AS album, coalesce(caption, '') AS caption, coalesce(details, '') AS details,
       coalesce(storage_ref, '') AS "storageRef", family_member_id AS "familyMemberId",
-      (photo_ref IS NOT NULL) AS "hasPhoto"`,
+      image_version AS "imageVersion", (image_version IS NOT NULL OR photo_ref IS NOT NULL) AS "hasPhoto"`,
     fields: body => ({
       category: choice(body, 'album', ['Family', 'Celebrations', 'Everyday Moments', 'Trips', 'Custom']),
       caption: text(body, 'caption', 160), details: text(body, 'details', 1000),
@@ -92,12 +92,7 @@ export const resourceNames = Object.keys(resources) as ResourceName[]
 
 export const patientResources = Router({ mergeParams: true })
 const photoDirectory = resolve(process.env.UPLOADS_DIR ?? 'uploads')
-const photoTypes = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-} as const
-type PhotoType = keyof typeof photoTypes
+const photoTypes = ['image/jpeg', 'image/png', 'image/webp']
 
 function storedPhotoPath(reference: string) {
   if (!/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(reference)) throw new ApiError(404, 'Photo not found.')
@@ -108,55 +103,21 @@ async function removeStoredPhoto(reference: string | null | undefined) {
   if (!reference) return
   try {
     await unlink(storedPhotoPath(reference))
-  } catch (error) {
-    if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') throw error
+  } catch {
+    // The record is already committed. Do not report a failed save or expose paths.
+    console.error('Could not remove a legacy family image.')
   }
 }
 
-function photoUpload(collection: 'family' | 'photos') {
-  const table = collection === 'family' ? 'family_members' : 'family_photos'
-  return [
-    express.raw({ type: Object.keys(photoTypes), limit: '5mb' }),
-    async (req: import('express').Request, res: import('express').Response) => {
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new ApiError(400, 'Choose a JPEG, PNG, or WebP photo.')
-      const contentType = req.get('Content-Type')?.split(';', 1)[0].toLowerCase()
-      if (!contentType || !Object.hasOwn(photoTypes, contentType)) throw new ApiError(415, 'Choose a JPEG, PNG, or WebP photo.')
-      const reference = `${randomUUID()}.${photoTypes[contentType as PhotoType]}`
-      await mkdir(photoDirectory, { recursive: true })
-      await writeFile(storedPhotoPath(reference), req.body, { flag: 'wx' })
-      try {
-        const { rows: [previous] } = await database.query<{ photo_ref: string | null }>(
-          `WITH existing AS (
-             SELECT photo_ref FROM ${table} WHERE patient_id=$1 AND id=$2 FOR UPDATE
-           ), updated AS (
-             UPDATE ${table} SET photo_ref=$3 WHERE patient_id=$1 AND id=$2 RETURNING id
-           )
-           SELECT existing.photo_ref FROM existing JOIN updated ON true`,
-          [res.locals.patientId, uuid(req.params.id), reference],
-        )
-        if (!previous) throw new ApiError(404, 'Photo record not found.')
-        await removeStoredPhoto(previous.photo_ref === reference ? null : previous.photo_ref)
-      } catch (error) {
-        await removeStoredPhoto(reference)
-        throw error
-      }
-      res.status(204).end()
-    },
-  ] as const
-}
-
-function photoRead(collection: 'family' | 'photos') {
-  const table = collection === 'family' ? 'family_members' : 'family_photos'
-  return async (req: import('express').Request, res: import('express').Response, next: import('express').NextFunction) => {
-    const { rows: [entry] } = await database.query<{ photo_ref: string | null }>(
-      `SELECT photo_ref FROM ${table} WHERE patient_id=$1 AND id=$2`,
-      [res.locals.patientId, uuid(req.params.id)],
-    )
-    if (!entry?.photo_ref) throw new ApiError(404, 'Photo not found.')
-    res.set('Cache-Control', 'no-store')
-    res.set('X-Content-Type-Options', 'nosniff')
-    res.sendFile(storedPhotoPath(entry.photo_ref), error => { if (error) next(error) })
-  }
+async function updateImage(table: string, patientId: string, id: unknown, image: unknown) {
+  const columns = photoColumns(image)
+  const { rows: [previous] } = await database.query<{ old_ref: string | null }>(`
+    WITH previous AS (SELECT photo_ref AS old_ref FROM ${table} WHERE patient_id=$1 AND id=$2 FOR UPDATE)
+    UPDATE ${table} SET photo_ref=NULL, image_bytes=$3, image_type=$4, image_version=$5
+    FROM previous WHERE patient_id=$1 AND id=$2 RETURNING previous.old_ref
+  `, [patientId, uuid(id), columns.image_bytes, columns.image_type, columns.image_version])
+  if (!previous) throw new ApiError(404, 'Photo record not found.')
+  await removeStoredPhoto(previous.old_ref)
 }
 
 // Identifiers come exclusively from the resource descriptors.
@@ -181,18 +142,25 @@ export function validateResource(name: ResourceName, body: unknown) {
   return resources[name].fields(object(body))
 }
 
-export async function saveResource(name: ResourceName, patientId: string, body: unknown, id?: string) {
+export async function saveResource(name: ResourceName, patientId: string, body: unknown, id?: string, image?: unknown) {
   const { table, select }: Resource = resources[name]
   const entry = validateResource(name, body)
+  if (image !== undefined) {
+    if (name !== 'family' && name !== 'photos') invalid('image')
+    Object.assign(entry, photoColumns(image), { photo_ref: null })
+  }
   const values = Object.values(entry)
   if (id !== undefined) {
     const assignments = Object.keys(entry).map((column, index) => `${column} = $${index + 3}`).join(', ')
-    const { rows: [updated] } = await database.query(
-      `UPDATE ${table} SET ${assignments} WHERE patient_id = $1 AND id = $2 RETURNING ${select}`,
-      [patientId, uuid(id), ...values],
-    )
+    const query = image === undefined ? `UPDATE ${table} SET ${assignments} WHERE patient_id=$1 AND id=$2 RETURNING ${select}` : `
+      WITH previous AS (SELECT photo_ref AS old_ref FROM ${table} WHERE patient_id=$1 AND id=$2 FOR UPDATE)
+      UPDATE ${table} SET ${assignments} FROM previous WHERE patient_id=$1 AND id=$2 RETURNING ${select}, previous.old_ref
+    `
+    const { rows: [updated] } = await database.query(query, [patientId, uuid(id), ...values])
     if (!updated) throw new ApiError(404, 'Editable record not found.')
-    return updated
+    const { old_ref, ...record } = updated
+    await removeStoredPhoto(old_ref)
+    return record
   }
 
   const columns = Object.keys(entry).join(', ')
@@ -207,33 +175,54 @@ export async function saveResource(name: ResourceName, patientId: string, body: 
 export async function deleteResource(name: ResourceName, patientId: string, id: unknown) {
   const { table } = resources[name]
   const photoTable = name === 'family' || name === 'photos'
-  const { rows: [saved] } = photoTable
-    ? await database.query<{ photo_ref: string | null }>(`SELECT photo_ref FROM ${table} WHERE patient_id=$1 AND id=$2`, [patientId, uuid(id)])
-    : { rows: [] }
-  const { rowCount } = await database.query(
-    `DELETE FROM ${table} WHERE patient_id = $1 AND id = $2`, [patientId, uuid(id)],
+  const { rowCount, rows: [deleted] } = await database.query(
+    `DELETE FROM ${table} WHERE patient_id=$1 AND id=$2${photoTable ? ' RETURNING photo_ref' : ''}`, [patientId, uuid(id)],
   )
   if (!rowCount) throw new ApiError(404, 'Editable record not found.')
-  await removeStoredPhoto(saved?.photo_ref)
+  await removeStoredPhoto(deleted?.photo_ref)
 }
 
-for (const collection of ['family', 'photos'] as const) {
-  patientResources.get(`/${collection}/:id/photo`, photoRead(collection))
-  patientResources.put(`/${collection}/:id/photo`, ...photoUpload(collection))
-  patientResources.delete(`/${collection}/:id/photo`, async (req, res) => {
-    const table = collection === 'family' ? 'family_members' : 'family_photos'
-    const { rows: [saved] } = await database.query<{ photo_ref: string | null }>(
-      `WITH existing AS (
-         SELECT photo_ref FROM ${table} WHERE patient_id=$1 AND id=$2 FOR UPDATE
-       ), updated AS (
-         UPDATE ${table} SET photo_ref=NULL WHERE patient_id=$1 AND id=$2 RETURNING id
-       )
-       SELECT existing.photo_ref FROM existing JOIN updated ON true`,
+const photoMedia = 'application/vnd.smaransaathi.photo+json'
+const photoBody = json({ type: photoMedia, limit: '7mb', inflate: false })
+for (const name of ['family', 'photos'] as const) {
+  const { table } = resources[name]
+  const path = `/${name}`
+  const readImage: RequestHandler = async (req, res, next) => {
+    const { rows: [image] } = await database.query(
+      `SELECT image_bytes, image_type, photo_ref FROM ${table} WHERE patient_id=$1 AND id=$2`,
       [res.locals.patientId, uuid(req.params.id)],
     )
-    if (!saved) throw new ApiError(404, 'Photo record not found.')
-    await removeStoredPhoto(saved.photo_ref)
+    if (!image || (!image.image_bytes && !image.photo_ref)) throw new ApiError(404, 'Photo unavailable.')
+    res.set('X-Content-Type-Options', 'nosniff')
+    if (image.image_bytes) res.type(image.image_type).send(image.image_bytes)
+    else res.sendFile(storedPhotoPath(image.photo_ref), { cacheControl: false }, error => { if (error) next(error) })
+  }
+  patientResources.get(`${path}/:id/image`, readImage)
+  patientResources.get(`${path}/:id/photo`, readImage)
+  patientResources.put(`${path}/:id/photo`, raw({ type: photoTypes, limit: '5mb', inflate: false }), async (req, res) => {
+    if (!Buffer.isBuffer(req.body)) throw new ApiError(415, 'Choose a JPEG, PNG or WebP photo.')
+    await updateImage(table, res.locals.patientId, req.params.id, {
+      type: req.get('Content-Type')?.split(';', 1)[0], base64: req.body.toString('base64'),
+    })
     res.status(204).end()
+  })
+  patientResources.delete(`${path}/:id/photo`, async (req, res) => {
+    await updateImage(table, res.locals.patientId, req.params.id, null)
+    res.status(204).end()
+  })
+  function imageInput(req: { is: (type: string) => string | false | null; body: unknown }) {
+    if (!req.is(photoMedia)) throw new ApiError(415, 'Use the photo upload format.')
+    const body = object(req.body)
+    if (!Object.hasOwn(body, 'image')) invalid('image')
+    return body
+  }
+  patientResources.post(`${path}/with-image`, photoBody, async (req, res) => {
+    const { record, image } = imageInput(req)
+    res.status(201).json({ data: await saveResource(name, res.locals.patientId, record, undefined, image) })
+  })
+  patientResources.put(`${path}/:id/with-image`, photoBody, async (req, res) => {
+    const { record, image } = imageInput(req)
+    res.json({ data: await saveResource(name, res.locals.patientId, record, req.params.id, image) })
   })
 }
 

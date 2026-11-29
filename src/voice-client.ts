@@ -20,6 +20,12 @@ function playbackUrl(audio: AudioData) {
 }
 
 
+const activeAudio = new Set<HTMLAudioElement>()
+
+export function voicePlaybackActive() {
+  return [...activeAudio].some(media => !media.paused)
+}
+
 export function useVoicePlayback() {
   const current = useRef<{ media: HTMLAudioElement; url: string } | null>(null)
 
@@ -27,6 +33,7 @@ export function useVoicePlayback() {
     const item = current.current
     if (!item) return
     current.current = null
+    activeAudio.delete(item.media)
     item.media.pause()
     item.media.removeAttribute('src')
     item.media.load()
@@ -38,6 +45,7 @@ export function useVoicePlayback() {
     const url = playbackUrl(data)
     const media = new Audio(url)
     current.current = { media, url }
+    activeAudio.add(media)
     started()
     function finish(callback: () => void) {
       if (current.current?.media !== media) return

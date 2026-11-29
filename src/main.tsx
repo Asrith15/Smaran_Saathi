@@ -1,3 +1,4 @@
+import { VoiceEntry } from './voice-entry'
 import { CaregiverAgent, PatientAgent } from './agent'
 import { StaffGate, StaffLogin, useStaffSession } from './staff-auth'
 import { useApiData } from './api-data'
@@ -45,7 +46,7 @@ const roles = {
 } as const
 
 
-function Landing() {
+function Landing({ onLogin }: { onLogin: ReturnType<typeof useStaffSession>['acceptVoiceLogin'] }) {
   return <>
     <header className="site-header"><div className="container header-row"><Brand /><a href="#experiences">Explore the experiences</a></div></header>
     <main className="container">
@@ -58,6 +59,7 @@ function Landing() {
         </div>
         <img className="hero-photo" src="/companion.webp" alt="An older woman enjoying a cup of tea at home" />
       </section>
+      <VoiceEntry onLogin={onLogin} />
       <section id="experiences" className="experiences" aria-labelledby="experiences-heading">
         <h2 id="experiences-heading">Choose your experience</h2>
         <div className="role-grid">
@@ -172,7 +174,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
 
   return <div ref={page} tabIndex={-1} className="app">
     <Routes>
-      <Route path="/" element={<Landing />} />
+      <Route path="/" element={<Landing onLogin={session.acceptVoiceLogin} />} />
       <Route path="/admin/login" element={<StaffLogin role="admin" session={session} />} />
       <Route path="/admin" element={<StaffGate role="admin" session={session}><Workspace role="admin" sections={adminSections} {...workspaceProps} /></StaffGate>}>
         <Route index element={<AdminOverview caregivers={caregivers} patients={patients} />} />
@@ -182,10 +184,10 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
       </Route>
       <Route path="/caregiver/login" element={<StaffLogin role="caregiver" session={session} />} />
       <Route path="/caregiver" element={<StaffGate role="caregiver" session={session}>
-        <Workspace role="caregiver" sections={caregiverSections} {...workspaceProps} />
+        <Workspace role="caregiver" sections={caregiverSections} {...workspaceProps}
+          agent={<CaregiverAgent patients={patients} refresh={api.refreshPatient} expire={session.expire} signOut={session.signOut} />} />
       </StaffGate>}>
-        <Route index element={<CaregiverOverview caregiver={session.user ?? undefined} patients={patients}
-          agent={<CaregiverAgent patients={patients} refresh={api.refreshPatient} expire={session.expire} />} />} />
+        <Route index element={<CaregiverOverview caregiver={session.user ?? undefined} patients={patients} />} />
         <Route path="profile" element={<PatientProfile patients={patients} connected onSave={api.saveProfile} />} />
         <Route path="family" element={<CaregiverFamily patients={patients} families={caregiverFamilies} connected onChange={api.saveFamily} />} />
         {(['routines', 'reminders'] as const).map(kind => <Route key={kind} path={kind}

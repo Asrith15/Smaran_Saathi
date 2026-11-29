@@ -34,7 +34,7 @@ function wav(frames: Float32Array[], count: number) {
 
 export type VoiceRecording = { finish: () => Blob | null }
 
-export async function startRecording(signal: AbortSignal, onLimit: () => void): Promise<VoiceRecording> {
+export async function startRecording(signal: AbortSignal, onLimit: () => void, options?: { endOnSilence?: boolean }): Promise<VoiceRecording> {
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) {
     throw new DOMException('Microphone capture is unavailable.', 'NotSupportedError')
   }
@@ -46,6 +46,7 @@ export async function startRecording(signal: AbortSignal, onLimit: () => void): 
   let closed = false
   const frames: Float32Array[] = []
   let count = 0
+  let lastSound = 0
   function close() {
     if (closed) return
     closed = true
@@ -78,6 +79,15 @@ export async function startRecording(signal: AbortSignal, onLimit: () => void): 
       const frame = data.subarray(0, maxFrames - count)
       frames.push(frame)
       count += frame.length
+      if (options?.endOnSilence) {
+        let energy = 0
+        for (const value of frame) energy += value * value
+        if (frame.length && Math.sqrt(energy / frame.length) > 0.012) lastSound = count
+        if (lastSound ? count - lastSound >= sampleRate * 1.35 : count >= sampleRate * 6) {
+          onLimit()
+          return
+        }
+      }
       if (count >= maxFrames) onLimit()
     }
     source = context.createMediaStreamSource(input)
@@ -85,7 +95,7 @@ export async function startRecording(signal: AbortSignal, onLimit: () => void): 
     timer = window.setTimeout(onLimit, 15000)
     return {
       finish() {
-        const clip = count >= minimumFrames ? wav(frames, count) : null
+        const clip = count >= minimumFrames && (!options?.endOnSilence || lastSound > 0) ? wav(frames, count) : null
         close()
         return clip
       },

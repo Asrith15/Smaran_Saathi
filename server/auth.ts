@@ -1,9 +1,12 @@
+import { passkeyRouter } from './passkeys.ts'
+import { agentConfig, geminiProvider, type AgentTool } from './agent-provider.ts'
+import { checkClip, maxClipSize, sarvamKey, transcribe } from './sarvam-voice.ts'
 import { clearAgentSession } from './agent-session.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { compare, hash } from 'bcryptjs'
-import { Router, type Request, type RequestHandler } from 'express'
+import { Router, raw, type Request, type RequestHandler, type Response } from 'express'
 import { rateLimit } from 'express-rate-limit'
-import { ApiError, choice, invalid, object, text } from './api-validation.ts'
+import { ApiError, choice, invalid, languages, object, text } from './api-validation.ts'
 import { database } from './database.ts'
 
 export type Staff = { id: string; name: string; email: string; role: 'admin' | 'caregiver'; active: boolean }
@@ -74,7 +77,7 @@ auth.get('/demo-credentials', (_req, res) => {
     data: {
       enabled: true,
       admin: { email: 'admin@smaransaathi.demo', password: process.env.AUTH_DEMO_ADMIN_PASSWORD ?? 'Admin@123' },
-      caregiver: { email: 'caregiver@smaransaathi.demo', password: process.env.AUTH_DEMO_CAREGIVER_PASSWORD ?? 'Caregiver@123' },
+      caregiver: { email: 'caregiver@smaransaathi.demo', password: process.env.AUTH_LOCAL_EVALUATOR_PASSWORD || process.env.AUTH_DEMO_CAREGIVER_PASSWORD || 'Caregiver@123' },
     },
   })
 })
@@ -87,9 +90,9 @@ const limitLogin = rateLimit({
   handler: (_req, _res, next) => next(new ApiError(429, 'Too many sign-in attempts. Please try again later.')),
 })
 
-auth.post('/login', limitLogin, async (req, res) => {
+async function login(req: Request, res: Response, input: unknown, expectedId?: string, language?: string) {
   const message = 'Email or password is incorrect for this workspace.'
-  const body = object(req.body)
+  const body = object(input)
   if (typeof body.email !== 'string' || body.email.length > 254 ||
       typeof body.password !== 'string' || !body.password || Buffer.byteLength(body.password) > 72) {
     throw new ApiError(401, message)
@@ -103,23 +106,91 @@ auth.post('/login', limitLogin, async (req, res) => {
     [body.email.trim().toLowerCase(), role],
   )
   const valid = await compare(body.password, user?.password_hash ?? await dummyHash)
-  if (!valid || !user?.active || !user.password_hash) throw new ApiError(401, message)
+  if (!valid || !user?.active || !user.password_hash || (expectedId && user.id !== expectedId)) throw new ApiError(401, message)
 
+  return issueSession(req, res, user, language)
+}
+
+async function issueSession(req: Request, res: Response, user: Staff & { password_hash: string | null }, language?: string) {
+  if (!localEvaluation && ['admin@smaransaathi.demo', 'caregiver@smaransaathi.demo'].includes(user.email.toLowerCase())) {
+    throw new ApiError(401, 'The demo account is unavailable.')
+  }
   const token = randomBytes(32).toString('hex')
   const expires = new Date(Date.now() + lifetime)
   const current = sessionToken(req)
   const { rowCount } = await database.query(`
-    WITH account AS (SELECT id FROM users WHERE id=$2 AND active AND password_hash=$5 FOR UPDATE),
+    WITH account AS (SELECT id FROM users WHERE id=$2 AND active AND password_hash IS NOT DISTINCT FROM $5 FOR UPDATE),
     purge AS (DELETE FROM staff_sessions WHERE expires_at<=now() OR token_hash=$4)
     INSERT INTO staff_sessions (token_hash, user_id, expires_at)
     SELECT $1,id,$3 FROM account
   `, [digest(token), user.id, expires, current ?? null, user.password_hash])
-  if (!rowCount) throw new ApiError(401, message)
+  if (!rowCount) throw new ApiError(401, 'The account could not be signed in.')
 
   if (current) clearAgentSession(current)
   res.cookie(cookieName, token, { ...cookieOptions, maxAge: lifetime })
-  const { password_hash: _password, ...profile } = user
-  res.json({ data: profile })
+  const { id, name, email, role, active } = user
+  const profile = { id, name, email, role, active }
+  res.json({ data: language ? { ...profile, language } : profile })
+}
+
+auth.use('/passkeys', passkeyRouter(requireStaff('caregiver'), limitLogin, issueSession))
+
+auth.post('/login', limitLogin, (req, res) => login(req, res, req.body))
+
+const demoId = '10000000-0000-4000-8000-000000000002'
+const demoEmail = 'caregiver@smaransaathi.demo'
+
+function evaluationPassword(req: Request) {
+  if (!localEvaluation || secure || process.env.AUTH_LOCAL_VOICE_EVALUATION !== 'true') return
+  const origin = req.get('Origin')
+  if (!origin || !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin) || origin !== `http://${req.get('Host')}`) return
+  const password = process.env.AUTH_LOCAL_EVALUATOR_PASSWORD || process.env.AUTH_DEMO_CAREGIVER_PASSWORD
+  if (password && Buffer.byteLength(password) <= 72) return password
+}
+
+const entryTool: AgentTool = {
+  name: 'open_experience',
+  description: 'Select a spoken language or open the role or local caregiver demo the user explicitly requests. Omit unspecified fields.',
+  parametersJsonSchema: {
+    type: 'object', additionalProperties: false,
+    properties: { language: { type: 'string', enum: languages }, destination: { type: 'string', enum: ['caregiver', 'patient', 'admin', 'demo'] } },
+  },
+}
+auth.post('/local-evaluation', (req, res) => {
+  const password = evaluationPassword(req)
+  res.json({ data: { voice: !!password && !agentConfig().issue && !!sarvamKey() } })
+})
+auth.post('/local-evaluation/login', limitLogin, (req, res) => {
+  const password = evaluationPassword(req)
+  if (!password) throw new ApiError(404, 'The local caregiver demo is unavailable.')
+  return login(req, res, { email: demoEmail, password, role: 'caregiver' }, demoId)
+})
+auth.post('/local-evaluation/voice', limitLogin, raw({ type: 'audio/wav', limit: maxClipSize, inflate: false }), async (req, res) => {
+  if (!evaluationPassword(req)) throw new ApiError(404, 'The local voice demo is unavailable.')
+  const key = sarvamKey()
+  if (!key || agentConfig().issue) throw new ApiError(503, 'Local voice entry is unavailable.')
+  const controller = new AbortController()
+  res.on('close', () => controller.abort())
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18000)])
+  const utterance = await transcribe(checkClip(req.body), 'auto', key, signal)
+  const step = await geminiProvider().begin({
+    utterance, tools: [entryTool], signal,
+    prompt: 'Classify the request to select a language or open a role. If the user asks for the caregiver demo, select demo. Never ask for names, emails, passwords or other credentials. Do not return transcripts or free-form replies.',
+  })
+  const call = step.calls[0]
+  if (step.calls.length !== 1 || call.name !== entryTool.name) {
+    res.json({ data: {} })
+    return
+  }
+  const args = object(call.args)
+  if (Object.keys(args).some(field => field !== 'language' && field !== 'destination')) invalid('voice entry')
+  const language = args.language === undefined ? undefined : choice(args, 'language', languages)
+  const destination = args.destination === undefined ? undefined : choice(args, 'destination', ['caregiver', 'patient', 'admin', 'demo'])
+  if (destination === 'demo') {
+    signal.throwIfAborted()
+    return login(req, res, { email: demoEmail, password: evaluationPassword(req), role: 'caregiver' }, demoId, language)
+  }
+  res.json({ data: { language, destination } })
 })
 
 auth.get('/session', requireStaff(), (_req, res) => res.json({ data: res.locals.user }))

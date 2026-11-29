@@ -1,3 +1,4 @@
+import { languageTags } from './spoken-guidance'
 import { LiveFamilyVoice, type FamilyVoiceSelection } from './live-family-voice'
 import { usePatientVoice } from './voice-client'
 import { usePatientLanguage } from './patient-language'
@@ -10,7 +11,7 @@ import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
 
-function Photo({ file, photoUrl }: { file: File | null; photoUrl?: string }) {
+function Photo({ file, stored }: { file: File | null; stored?: string }) {
   const [src, setSrc] = useState('')
   useEffect(() => {
     if (!file) return
@@ -20,8 +21,7 @@ function Photo({ file, photoUrl }: { file: File | null; photoUrl?: string }) {
   }, [file])
 
   return <div className="family-photo">
-    {file && src ? <img src={src} alt="Caregiver-provided photo" />
-      : !file && photoUrl ? <img src={photoUrl} alt="Caregiver-provided photo" /> : <span>Photo unavailable</span>}
+    {(file ? src : stored) ? <img src={file ? src : stored} alt="Caregiver-provided photo" /> : <span>Photo unavailable</span>}
   </div>
 }
 
@@ -57,7 +57,6 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
   const member = editor.kind === 'member' ? editor.entry : undefined
   const galleryPhoto = editor.kind === 'photo' ? editor.entry : undefined
   const currentPhoto = editor.entry?.photo
-  const currentPhotoUrl = editor.entry?.photoUrl
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -72,9 +71,9 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
       return
     }
 
-    const picked = data.get('photo')
+    const camera = data.get('camera')
+    const picked = camera instanceof File && camera.size ? camera : data.get('photo')
     let photo = data.has('removePhoto') ? null : currentPhoto ?? null
-    let photoUrl = data.has('removePhoto') ? undefined : currentPhotoUrl
     if (picked instanceof File && picked.name) {
       if (!imageTypes.includes(picked.type) || picked.size > 5 * 1024 * 1024) {
         setError('Choose a JPEG, PNG, or WebP image up to 5 MB.')
@@ -92,20 +91,19 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
       }
       if (!alive.current) return
       photo = picked
-      photoUrl = undefined
     }
 
     const id = editor.entry?.id ?? crypto.randomUUID()
     const details = value('details')
     if (editor.kind === 'member') {
-      await onSave({ id, name, relationship, preferredName: value('preferredName'), description: value('description'), details, photo, photoUrl })
+      await onSave({ id, name, relationship, preferredName: value('preferredName'), description: value('description'), details, photo, removeImage: data.has('removePhoto') })
       setPending(false)
       return
     }
     const album = albumCategories.find(category => category === value('album'))
     if (album) await onSave({
-      id, album, caption: value('caption'), details, photo,
-      photoUrl, storageRef: value('storageRef'), familyMemberId: value('familyMemberId') || null,
+      id, album, caption: value('caption'), details, photo, removeImage: data.has('removePhoto'),
+      storageRef: value('storageRef'), familyMemberId: value('familyMemberId') || null,
     })
     setPending(false)
   }
@@ -129,11 +127,6 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
           <label>Caption<input name="caption" maxLength={160} defaultValue={galleryPhoto?.caption} /></label>
         </>}
         <label>Details{editor.kind === 'member' ? ' and topics' : ''} (optional)<textarea name="details" maxLength={1000} defaultValue={editor.entry?.details} /></label>
-        <>
-          <label>Photo (optional)<input type="file" name="photo" accept={imageTypes.join(',')} aria-describedby="family-photo-help" /></label>
-          <p id="family-photo-help">JPEG, PNG, or WebP up to 5 MB. Photos are saved with this patient’s records.</p>
-          {(currentPhoto || currentPhotoUrl) && <div className="profile-checks"><label><input type="checkbox" name="removePhoto" /> Remove existing image</label></div>}
-        </>
         {connected && editor.kind === 'photo' && <>
           <label>Storage reference (optional)<input name="storageRef" maxLength={500} defaultValue={galleryPhoto?.storageRef} /></label>
           <div className="field"><label htmlFor="photo-member">Linked family member (optional)</label>
@@ -143,6 +136,18 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
             </select>
           </div>
         </>}
+        <button type="button" className="button button-secondary" onClick={() => {
+          if (!window.SpeechSynthesisUtterance || !window.speechSynthesis) return
+          const message = new SpeechSynthesisUtterance('Use the photo control to take a picture or pick one from this device. Then choose Save changes.')
+          // This guidance is currently authored in English.
+          message.lang = languageTags.English
+          window.speechSynthesis?.cancel()
+          window.speechSynthesis?.speak(message)
+        }}>🔊 Hear photo instructions</button>
+        <label>Photo (optional)<input type="file" name="photo" accept={imageTypes.join(',')} aria-describedby="family-photo-help" /></label>
+        <label>📷 Take a photo<input type="file" name="camera" accept={imageTypes.join(',')} capture="environment" /></label>
+        <p id="family-photo-help">JPEG, PNG, or WebP up to 5 MB. {connected ? 'Photos are saved to this patient’s records.' : 'Selected images stay in this browser session.'}</p>
+        {(currentPhoto || editor.entry?.imageUrl) && <div className="profile-checks"><label><input type="checkbox" name="removePhoto" /> Remove existing image</label></div>}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="action-row">
           <button className="button">{pending ? 'Checking photo…' : connected ? 'Save changes' : 'Save demo changes'}</button>
@@ -153,8 +158,24 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
   </Card>
 }
 
-function FamilyManager({ family, onChange, connected }: { family: FamilyCollection; connected: boolean; onChange: (family: FamilyCollection) => Promise<boolean> }) {
+function FamilyManager({ family, onChange, connected, requestedPhoto }: { family: FamilyCollection; connected: boolean; requestedPhoto?: string | null; onChange: (family: FamilyCollection) => Promise<boolean> }) {
   const [editor, setEditor] = useState<Editor | null>(null)
+  const opened = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!requestedPhoto || opened.current === requestedPhoto) return
+    if (requestedPhoto === 'photos:new') {
+      setEditor({ kind: 'photo' })
+      opened.current = requestedPhoto
+      return
+    }
+    const [resource, id] = requestedPhoto.split(':')
+    const member = resource === 'family' && family.members.find(entry => entry.id === id)
+    const photo = resource === 'photos' && family.photos.find(entry => entry.id === id)
+    if (member || photo) {
+      setEditor(member ? { kind: 'member', entry: member } : { kind: 'photo', entry: photo || undefined })
+      opened.current = requestedPhoto
+    }
+  }, [requestedPhoto, family])
   const [removal, setRemoval] = useState<Editor | null>(null)
   const [query, setQuery] = useState('')
   const [album, setAlbum] = useState('all')
@@ -201,7 +222,7 @@ function FamilyManager({ family, onChange, connected }: { family: FamilyCollecti
         <button className="button" type="button" disabled={!!editor || !!removal} onClick={() => setEditor({ kind: 'member' })}>Add family member</button>
       </div>
       {members.length ? <ul className="family-grid">{members.map(member => <li className="card family-card" key={member.id}>
-        <Photo file={member.photo} photoUrl={member.photoUrl} />
+        <Photo file={member.photo} stored={member.imageUrl} />
         <MemberInfo member={member} />
         <div className="action-row family-card-content">
           <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Edit ${member.name}`} onClick={() => setEditor({ kind: 'member', entry: member })}>Edit</button>
@@ -219,7 +240,7 @@ function FamilyManager({ family, onChange, connected }: { family: FamilyCollecti
         <button className="button" type="button" disabled={!!editor || !!removal} onClick={() => setEditor({ kind: 'photo' })}>Add album photo</button>
       </div>
       {photos.length ? <ul className="family-grid">{photos.map(photo => <li className="card family-card" key={photo.id}>
-        <Photo file={photo.photo} photoUrl={photo.photoUrl} />
+        <Photo file={photo.photo} stored={photo.imageUrl} />
         <div className="family-card-content">
           <Badge>{photo.album}</Badge>
           {connected && photo.storageRef && <p>Storage reference: {photo.storageRef}</p>}
@@ -252,7 +273,7 @@ export function CaregiverFamily({ patients, families, onChange, connected }: {
           {patients.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
       </div></div>
-      <FamilyManager connected={connected} key={patient.id} family={families[patient.id] ?? emptyFamily} onChange={family => onChange(patient.id, family)} />
+      <FamilyManager connected={connected} key={patient.id + ':' + (params.get('photo') ?? '')} requestedPhoto={params.get('photo')} family={families[patient.id] ?? emptyFamily} onChange={family => onChange(patient.id, family)} />
     </> : <Card><p>There are no assigned patients to show.</p></Card>}
   </>
 }
@@ -272,7 +293,7 @@ export function PatientFamily({ family, patientId, gentle = false }: { family: F
     <Brand />
     <PageHeader title={t('My family')} description={t('Your family members and their photos.')} />
     {family.members.length ? <ul className="family-grid">{family.members.map(member => <li className="card family-card" key={member.id}>
-      <Photo file={member.photo} photoUrl={member.photoUrl} />
+      <Photo file={member.photo} stored={member.imageUrl} />
       <MemberInfo member={member} simple />
       <div className="family-card-content patient-voice-stack">
         {available ? voice({ type: 'member', id: member.id }, member.name) : available === false && <>
@@ -284,7 +305,7 @@ export function PatientFamily({ family, patientId, gentle = false }: { family: F
     {family.photos.length > 0 && <section className="family-section" aria-label="Photo albums">
       <h2>{t('Photo albums')}</h2>
       <ul className="family-grid">{family.photos.map(photo => <li className="card family-card" key={photo.id}>
-        <Photo file={photo.photo} photoUrl={photo.photoUrl} />
+        <Photo file={photo.photo} stored={photo.imageUrl} />
         <div className="family-card-content patient-voice-stack">
           <h3>{photo.caption || 'Caption not provided'}</h3>
           {photo.details && <p>{photo.details}</p>}

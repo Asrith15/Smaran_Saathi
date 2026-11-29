@@ -17,6 +17,9 @@ export const voices = {
   Kannada: { code: 'kn-IN', speaker: 'chaitra_kn_conversation', script: /\p{Script=Kannada}/u,
     help: 'ದಯವಿಟ್ಟು ಈ ವಿಷಯದಲ್ಲಿ ನಿಮ್ಮ ಆರೈಕೆದಾರರ ಸಹಾಯ ಕೇಳಿ.',
     emergency: 'ದಯವಿಟ್ಟು ಈಗಲೇ ನಿಮ್ಮ ಆರೈಕೆದಾರರನ್ನು ಅಥವಾ ಸ್ಥಳೀಯ ತುರ್ತು ಸೇವೆಗಳನ್ನು ಸಂಪರ್ಕಿಸಿ.' },
+  Bengali: { code: 'bn-IN', speaker: 'simran_en_conversation', script: /\p{Script=Bengali}/u,
+    help: 'এই বিষয়ে আপনার পরিচর্যাকারীর সাহায্য নিন।',
+    emergency: 'এখনই আপনার পরিচর্যাকারী বা স্থানীয় জরুরি পরিষেবার সঙ্গে যোগাযোগ করুন।' },
   Malayalam: { code: 'ml-IN', speaker: 'simran_en_conversation', script: /\p{Script=Malayalam}/u,
     help: 'ഇതിന് നിങ്ങളുടെ പരിചാരകന്റെ സഹായം ചോദിക്കൂ.',
     emergency: 'ദയവായി ഇപ്പോൾ തന്നെ നിങ്ങളുടെ പരിചാരകനെയോ പ്രാദേശിക അടിയന്തര സേവനങ്ങളെയോ ബന്ധപ്പെടുക.' },
@@ -86,12 +89,12 @@ async function provider(path: string, key: string, body: FormData | Record<strin
   }
 }
 
-export async function transcribe(audio: Buffer, language: VoiceLanguage, key: string, signal: AbortSignal) {
+export async function transcribe(audio: Buffer, language: VoiceLanguage | 'auto', key: string, signal: AbortSignal) {
   const form = new FormData()
   form.set('file', new Blob([Uint8Array.from(audio)], { type: 'audio/wav' }), 'utterance.wav')
   form.set('model', 'saaras:v4')
   form.set('mode', 'transcribe')
-  form.set('language_code', voices[language].code)
+  form.set('language_code', language === 'auto' ? 'unknown' : voices[language].code)
   const result = await provider('/speech-to-text', key, form, signal)
   const transcript = typeof result?.transcript === 'string' ? result.transcript.trim().slice(0, 750) : ''
   if (!transcript) throw new ApiError(422, 'No speech was detected. Please try again.')

@@ -9,7 +9,7 @@ import { DemoVoiceCompanion } from './voice-companion'
 
 type Phase = 'Ready' | 'Allow microphone' | 'Listening' | 'Thinking' | 'Speaking' | 'Error'
 type Pace = 'normal' | 'gentle' | 'slow'
-const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Telugu: 'te', Kannada: 'kn', Malayalam: 'ml' }
+const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Telugu: 'te', Kannada: 'kn', Malayalam: 'ml', Bengali: 'bn' }
 
 function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: () => void }) {
   const { language, t } = usePatientLanguage()

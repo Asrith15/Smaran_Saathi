@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { PasskeyButton } from './passkeys'
 import { Badge, ButtonLink, Card, PageHeader } from './ui'
 import { Metric, RecordList } from './workspace'
 import type { Caregiver, DemoPatient } from './demo'
@@ -13,10 +13,10 @@ export const caregiverSections = [
   { path: 'settings', title: 'Settings', description: 'Caregiver preferences will appear here.' },
 ]
 
-export function CaregiverOverview({ caregiver, patients, agent }: { caregiver?: Caregiver; patients: DemoPatient[]; agent?: ReactNode }) {
+export function CaregiverOverview({ caregiver, patients }: { caregiver?: Caregiver; patients: DemoPatient[] }) {
   return <>
     <PageHeader title="Caregiver workspace" description={`View the patients assigned to ${caregiver?.name ?? 'the demo caregiver'}.`} />
-    {agent}
+    <PasskeyButton enroll />
     <div className="metric-grid"><Metric label="Assigned patients" value={patients.length} /></div>
     <Card className="panel"><h2>Assigned patients</h2><RecordList empty="There are no patients to show.">
       {patients.map(patient => <li className="record" key={patient.id}>

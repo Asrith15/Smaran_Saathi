@@ -1,3 +1,5 @@
+import { voiceLabel } from './voice-labels'
+import { savedLanguage, saveLanguage, speakGuidance } from './spoken-guidance'
 import { agentDestination } from './agent-navigation'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -5,7 +7,7 @@ import { RequestError, request } from './api-data'
 import { languages, type DemoPatient } from './demo'
 import { usePatientLanguage } from './patient-language'
 import { Card } from './ui'
-import { sendRecording, useVoicePlayback, type AudioData } from './voice-client'
+import { sendRecording, useVoicePlayback, voicePlaybackActive, type AudioData } from './voice-client'
 import { startRecording, type VoiceRecording } from './voice-recording'
 
 type Role = 'caregiver' | 'patient'
@@ -23,14 +25,14 @@ const statusLabels: Record<string, Status> = {
   success: 'Success', needs_clarification: 'Needs clarification', confirmation_required: 'Confirmation required',
   error: 'Error', cancelled: 'Cancelled',
 }
-export function CaregiverAgent({ patients, refresh, expire }: {
-  patients: DemoPatient[]; refresh: (id: string) => void; expire: () => void
+export function CaregiverAgent({ patients, refresh, expire, signOut }: {
+  patients: DemoPatient[]; refresh: (id: string) => void; expire: () => void; signOut: () => Promise<boolean>
 }) {
   const [selected, setSelected] = useState('')
   const patient = patients.find(item => item.id === selected) ?? patients.find(item => item.id === '20000000-0000-4000-8000-000000000001') ?? patients[0]
-  const [language, setLanguage] = useState<typeof languages[number]>('English')
+  const [language, setLanguage] = useState<typeof languages[number]>(() => savedLanguage() ?? 'English')
   if (!patient) return null
-  return <AgentPanel key={patient.id} role="caregiver" patient={patient} language={language} refresh={refresh} expire={expire}>
+  return <AgentPanel key={patient.id} role="caregiver" patient={patient} language={language} refresh={refresh} expire={expire} signOut={signOut} changeLanguage={next => { saveLanguage(next); setLanguage(next) }}>
     {patients.length > 1 && <label>Patient
       <select value={patient.id} onChange={event => setSelected(event.target.value)}>
         {patients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -39,7 +41,7 @@ export function CaregiverAgent({ patients, refresh, expire }: {
     <label>Voice language
       <select value={language} onChange={event => {
         const next = languages.find(value => value === event.target.value)
-        if (next) setLanguage(next)
+        if (next) { saveLanguage(next); setLanguage(next) }
       }}>{languages.map(value => <option key={value}>{value}</option>)}</select>
     </label>
   </AgentPanel>
@@ -49,19 +51,24 @@ export function PatientAgent({ patient, expire }: { patient: DemoPatient; expire
   const { language } = usePatientLanguage()
   return <div className="container patient-agent" data-contrast={patient.profile?.highContrast || undefined}
     data-text-size={patient.profile?.textSize}>
-    <AgentPanel key={patient.id} role="patient" patient={patient} language={language} expire={expire} />
+    <AgentPanel key={patient.id} role="patient" patient={patient} language={language} expire={expire} changeLanguage={saveLanguage} />
   </div>
 }
 
-function AgentPanel({ role, patient, language, refresh, expire, children }: {
-  role: Role; patient: DemoPatient; language: typeof languages[number]; refresh?: (id: string) => void; expire: () => void; children?: React.ReactNode
+function AgentPanel({ role, patient, language, refresh, expire, children, signOut, changeLanguage }: {
+  role: Role; patient: DemoPatient; language: typeof languages[number]; refresh?: (id: string) => void; expire: () => void; signOut?: () => Promise<boolean>; changeLanguage: (language: typeof languages[number]) => void; children?: React.ReactNode
 }) {
   const [config, setConfig] = useState<{ available: boolean; voice: boolean; issue: string }>()
   const [status, setStatus] = useState<Status>('Ready')
   const [audioNotice, setAudioNotice] = useState('')
   const [input, setInput] = useState('')
   const [result, setResult] = useState<Result>()
-  const [panelOpen, setPanelOpen] = useState(false)
+  const [continuous, setContinuous] = useState(false)
+  const [guidance, setGuidance] = useState(false)
+  const continuousRef = useRef(false)
+  const resumeTimer = useRef<number | undefined>(undefined)
+  const previousPath = useRef<string | undefined>(undefined)
+  const lastPath = useRef<string | undefined>(undefined)
   const operation = useRef<AbortController | null>(null)
   const recorder = useRef<VoiceRecording | null>(null)
   const stopRequest = useRef<Promise<unknown> | undefined>(undefined)
@@ -71,6 +78,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
   const path = `/patients/${patient.id}/agent/${role}`
   const patientRole = role === 'patient'
   const offHome = patientRole && location.pathname.replace(/\/+$/, '') !== '/patient'
+  const label = (value: string) => voiceLabel(language, value)
   const active = ['Listening', 'Thinking', 'Acting', 'Speaking'].includes(status)
 
   useEffect(() => {
@@ -90,11 +98,19 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
 
   useEffect(() => {
     clearLocal()
-    setPanelOpen(false)
+    setContinuous(false)
+    if (lastPath.current !== location.pathname) {
+      previousPath.current = lastPath.current
+      const moved = lastPath.current !== undefined
+      lastPath.current = location.pathname
+      if (moved && guidance && !location.state?.agentLaunch) speakGuidance(language, 'module')
+    }
     setStatus(previous => ['Listening', 'Thinking', 'Acting', 'Speaking'].includes(previous) ? 'Ready' : previous)
   }, [location.key])
 
   function clearLocal() {
+    continuousRef.current = false
+    window.clearTimeout(resumeTimer.current)
     operation.current?.abort()
     operation.current = null
     recorder.current = null
@@ -103,6 +119,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
 
   function stop() {
     clearLocal()
+    setContinuous(false)
     setInput('')
     setResult(undefined)
     setAudioNotice('')
@@ -121,11 +138,36 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
       const next = statusLabels[data.interactionState] ?? 'Ready'
       setStatus(next)
       if (data.outcomes.some(outcome => outcome.changed)) refresh?.(patient.id)
-      const destination = agentDestination(role, data.navigationEvent)
+      const event = data.navigationEvent
+      if (event?.kind === 'language') {
+        const nextLanguage = languages.find(item => item === event.target)
+        if (nextLanguage) {
+          setContinuous(false)
+          changeLanguage(nextLanguage)
+          speakGuidance(nextLanguage, 'welcome')
+        }
+        return
+      }
+      if (event?.kind === 'interface' && event.target === 'logout' && signOut) {
+        setContinuous(false)
+        if (await signOut()) {
+          speakGuidance(language, 'signedOut')
+          navigate('/caregiver/login', { replace: true })
+        } else setStatus('Error')
+        return
+      }
+      if (event?.kind === 'interface' && event.target === 'back') {
+        navigate(previousPath.current ?? (patientRole ? '/patient' : '/caregiver'))
+        return
+      }
+      const destination = agentDestination(role, event, patient.id)
       if (destination) {
-        navigate(destination, { state: data.navigationEvent?.kind === 'page' ? undefined : { agentLaunch: true } })
+        navigate(destination, { state: event?.kind === 'activity' || event?.kind === 'story' ? { agentLaunch: true } : undefined })
       } else if (data.audio) {
-        await playback.play(data.audio, () => setStatus('Speaking'), () => setStatus(next), () => {
+        await playback.play(data.audio, () => setStatus('Speaking'), () => {
+          setStatus(next)
+          if (continuousRef.current) resumeTimer.current = window.setTimeout(() => void listen(true), 650)
+        }, () => {
           setStatus(next)
           setAudioNotice('Audio could not play. The reply is shown below.')
         })
@@ -133,6 +175,8 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
     } catch (failure) {
       if (controller.signal.aborted) return
       if (failure instanceof RequestError && failure.status === 401) expire()
+      setContinuous(false)
+      continuousRef.current = false
       setStatus('Error')
       setResult({
         replyText: failure instanceof RequestError && failure.message !== 'Voice request failed.' ? failure.message
@@ -164,6 +208,8 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
     const clip = recording.finish()
     if (!clip) {
       operation.current = null
+      continuousRef.current = false
+      setContinuous(false)
       setStatus('Ready')
       setAudioNotice('Try speaking a little longer, or type your request.')
       return
@@ -172,14 +218,23 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
     void submit(signal => sendRecording<Result>(`${path}/voice?language=${encodeURIComponent(language)}`, clip, signal), controller)
   }
 
-  async function listen() {
+  async function listen(automatic = continuous) {
     if (operation.current) return
     const controller = new AbortController()
     operation.current = controller
+    window.speechSynthesis?.cancel()
+    playback.stop()
+    if (voicePlaybackActive()) {
+      operation.current = null
+      continuousRef.current = false
+      setContinuous(false)
+      setAudioNotice('Pause the current audio before starting the microphone.')
+      return
+    }
     setAudioNotice('')
     setStatus('Listening')
     try {
-      const recording = await startRecording(controller.signal, finishRecording)
+      const recording = await startRecording(controller.signal, finishRecording, { endOnSilence: automatic })
       if (!controller.signal.aborted) recorder.current = recording
     } catch {
       if (!controller.signal.aborted) {
@@ -191,23 +246,28 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
   }
 
   if (patientRole && !config?.available) return null
-  if (offHome && !panelOpen) return <div className="action-row">
-    <button type="button" className="button button-secondary" onClick={() => setPanelOpen(true)}>Ask SmaranSaathi</button>
-    <button type="button" className="button button-secondary" onClick={stop}>Stop and go to Patient home</button>
-  </div>
-
   return <Card className="agent-panel">
     <h2>{patientRole ? 'Ask SmaranSaathi' : 'Caregiver agent'}</h2>
     {!config ? <p role="status">Checking agent availability…</p> : !config.available ? <p>{config.issue}</p> : <>
       <p>Fictional demo data only.</p>
       <div className="agent-settings">{children}</div>
-      <p role="status" aria-live="polite">{status}{audioNotice ? ` · ${audioNotice}` : ''}</p>
+      <p role="status" aria-live="polite">{label(status)}{audioNotice ? ` · ${audioNotice}` : ''}</p>
       <div className="action-row">
         {config.voice && (status === 'Listening'
-          ? <button type="button" className="button" onClick={finishRecording}>Stop and send</button>
-          : <button type="button" className="button" onClick={() => void listen()} disabled={active || !!result?.pendingConfirmation}>Tap to talk</button>)}
-        <button type="button" className="button button-secondary" onClick={stop}>{offHome ? 'Stop and go to Patient home' : 'Stop'}</button>
-        {offHome && <button type="button" className="button button-secondary" onClick={() => { clearLocal(); setStatus('Ready'); setPanelOpen(false) }}>Close agent</button>}
+          ? <button type="button" className="button" data-voice-finish onClick={finishRecording}>{label('Stop and send')}</button>
+          : <button type="button" className="button" data-voice-start onClick={() => void listen()} disabled={status === 'Thinking' || status === 'Acting'}>{status === 'Speaking' ? 'Interrupt and speak' : `🎙 ${label('Tap to talk')}`}</button>)}
+        <button type="button" className="button button-secondary" onClick={stop}>{offHome ? 'Stop and go to Patient home' : label('Stop')}</button>
+        {config.voice && <button type="button" className="button button-secondary" aria-pressed={continuous}
+          disabled={active && !continuous} onClick={() => {
+            if (continuous) { clearLocal(); setContinuous(false); setStatus('Ready') }
+            else { continuousRef.current = true; setContinuous(true); void listen(true) }
+          }}>{label(continuous ? 'Pause conversation' : 'Start conversation')}</button>}
+        {config.voice && <button type="button" className="button button-secondary" aria-pressed={guidance} disabled={active}
+          onClick={() => {
+            setGuidance(!guidance)
+            if (!guidance && !voicePlaybackActive()) speakGuidance(language, 'module')
+            else window.speechSynthesis?.cancel()
+          }}>🔊 {label('Hear guidance')}</button>}
       </div>
       {!config.voice && <p>Microphone input needs a configured Sarvam key. You can type below.</p>}
       <form className="agent-input" onSubmit={event => { event.preventDefault(); send() }}>
@@ -224,8 +284,8 @@ function AgentPanel({ role, patient, language, refresh, expire, children }: {
         </li>)}</ul>}
       </div>}
       {result?.pendingConfirmation && <div className="action-row">
-        <button type="button" className="button" onClick={() => send(result.pendingConfirmation?.id)} disabled={active}>Confirm action</button>
-        <button type="button" className="button button-secondary" onClick={stop} disabled={active}>Cancel action</button>
+        <button type="button" className="button" onClick={() => send(result.pendingConfirmation?.id)} disabled={active} data-voice-confirm>{label('Confirm action')}</button>
+        <button type="button" className="button button-secondary" onClick={stop} disabled={active}>{label('Cancel action')}</button>
       </div>}
     </>}
   </Card>

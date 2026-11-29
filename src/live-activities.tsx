@@ -7,7 +7,7 @@ import { startRecording, type VoiceRecording } from './voice-recording'
 
 type Pace = 'normal' | 'gentle' | 'slow'
 type Phase = 'Ready' | 'Allow microphone' | 'Listening' | 'Thinking' | 'Speaking'
-const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Telugu: 'te', Kannada: 'kn', Malayalam: 'ml' }
+const tags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Telugu: 'te', Kannada: 'kn', Malayalam: 'ml', Bengali: 'bn' }
 const pictures = {
   pictures: [['🥭', '🌸', '🥭'], ['☕', '🧺', '☕']],
   objects: [['☕'], ['☂️']],

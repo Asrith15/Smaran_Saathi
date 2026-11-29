@@ -158,6 +158,27 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
     resource: 'photos', fields: { album: 'Family', caption: prefix + ' Photo', familyMember: name },
   } })
   assert.equal(photo.interactionState, 'success')
+  const imagePayload = {
+    record: { name: prefix + ' Image', relationship: 'Sibling' },
+    image: { type: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4UCMHAAQTAYcj/kwhAAAAAElFTkSuQmCC' },
+  }
+  const upload = await fetch(`${origin}/api/patients/${patientId}/family/with-image`, {
+    method: 'POST',
+    headers: { Cookie: records!, Origin: origin, 'Content-Type': 'application/vnd.smaransaathi.photo+json' },
+    body: JSON.stringify(imagePayload),
+  })
+  assert.equal(upload.status, 201)
+  const { data: savedImage } = await upload.json()
+  assert(savedImage.imageVersion)
+  assert(!Object.hasOwn(savedImage, 'image_bytes'))
+  const imageUrl = `${origin}/api/patients/${patientId}/family/${savedImage.id}/image`
+  assert.equal((await fetch(imageUrl)).status, 401)
+  assert.equal((await fetch(imageUrl, { headers: { Cookie: unassigned! } })).status, 404)
+  const image = await fetch(imageUrl, { headers: { Cookie: records! } })
+  assert.equal(image.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(image.headers.get('cache-control'), 'no-store')
+  assert.equal(image.headers.get('content-type'), 'image/png')
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), Buffer.from(imagePayload.image.base64, 'base64'))
   const familyRow = (await listResource('family', patientId)).find(row => row.name === name)
   assert.equal((await listResource('photos', patientId)).find(row => row.caption === prefix + ' Photo').familyMemberId, familyRow.id)
   await writeWithConfirmation('Save this story.', { name: 'save_record', args: {

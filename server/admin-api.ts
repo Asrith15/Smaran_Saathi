@@ -40,7 +40,10 @@ adminApi.put('/caregivers/:id', async (req, res) => {
     `, [id, name, email, active, password])
     updated = result.rows[0]
     if (!updated) throw new ApiError(404, 'Caregiver not found.')
-    if (!active || password) await client.query('DELETE FROM staff_sessions WHERE user_id=$1', [id])
+    if (!active || password) {
+      await client.query('DELETE FROM staff_sessions WHERE user_id=$1', [id])
+      await client.query('DELETE FROM caregiver_passkeys WHERE user_id=$1', [id])
+    }
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')

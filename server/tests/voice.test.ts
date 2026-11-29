@@ -40,8 +40,8 @@ test('validates canonical PCM and real duration', () => {
   assert.throws(() => checkClip(Buffer.alloc(10000)), { status: 400 })
 })
 
-test('mappings and reply safety rules match the six configured languages', () => {
-  assert.deepEqual(Object.values(voices).map(voice => voice.code), ['ta-IN', 'en-IN', 'hi-IN', 'te-IN', 'kn-IN', 'ml-IN'])
+test('mappings and reply safety rules match the seven configured languages', () => {
+  assert.deepEqual(Object.values(voices).map(voice => voice.code), ['ta-IN', 'en-IN', 'hi-IN', 'te-IN', 'kn-IN', 'bn-IN', 'ml-IN'])
   assert.equal(readReply('{"kind":"emergency"}', 'Tamil'), voices.Tamil.emergency)
   assert.equal(readReply('{"kind":"caregiver"}', 'English'), voices.English.help)
   assert.equal(readReply('{"kind":"chat","reply":"Take 500 mg now."}', 'English'), voices.English.help)

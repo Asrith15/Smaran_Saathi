@@ -1,7 +1,7 @@
 export type Caregiver = { id: string; name: string; email: string; active: boolean }
 export type DemoPatient = { id: string; name: string; age?: number; city: string; caregiverId: string; profile?: PatientPreferences }
 
-export const languages = ['English', 'Tamil', 'Hindi', 'Kannada', 'Telugu', 'Malayalam'] as const
+export const languages = ['English', 'Tamil', 'Hindi', 'Kannada', 'Telugu', 'Malayalam', 'Bengali'] as const
 type Language = typeof languages[number]
 
 export type PatientPreferences = {

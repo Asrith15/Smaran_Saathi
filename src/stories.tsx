@@ -196,7 +196,7 @@ export function CaregiverStories({ patients, libraries, onChange, connected }: {
   </>
 }
 
-const languageTags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Kannada: 'kn', Telugu: 'te', Malayalam: 'ml' }
+const languageTags = { Tamil: 'ta', English: 'en', Hindi: 'hi', Kannada: 'kn', Telugu: 'te', Malayalam: 'ml', Bengali: 'bn' }
 
 function StoryText({ story }: { story: Story }) {
   return <div lang={languageTags[story.language]} className="story-text">

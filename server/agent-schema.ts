@@ -22,22 +22,38 @@ const tool = (name: string, description: string, properties: Record<string, obje
 
 const scheduleQuery = tool('read_schedule', 'Read actual daily schedule. For exact dates use YYYY-MM-DD. Use next for what to do now.', {
   day: { ...str, description: 'today, tomorrow, next, or YYYY-MM-DD' },
+  category: enumeration(scheduleCategories),
 }, ['day'])
 
+export const confirmationTool = tool('decide_confirmation', 'Confirm only when the user explicitly agrees to the pending operation. Cancel if the user declines. Select revise if they ask to change it.', { decision: enumeration(['confirm', 'cancel', 'revise']) }, ['decision'])
+const navigation = [
+  tool('change_interface_language', 'Switch the application voice and interface language for this visit and later visits. Use set_profile if explicitly changing a stored patient profile preference.', { language: enumeration(languages) }, ['language']),
+  tool('go_back', 'Return to the previous section within this workspace.', {}),
+]
+
 const patient = [
+  ...navigation,
   scheduleQuery,
   tool('open_page', 'Open a patient section. Use home to stop or leave an activity.', { page: enumeration(patientPages) }, ['page']),
   tool('launch_activity', 'Start a playable activity. For a generic request leave activity omitted.', { activity: enumeration(activityIds) }),
   tool('launch_story', 'Start narration from an available story in the selected language. Set another for a different story.', { another: flag }),
 ]
 
+export const patientIdentityFields = ['name', 'age', 'city'] as const
 const caregiver = [
+  tool('open_photo_editor', 'Open the file and camera controls for an exact named family member or album photo. Leave target blank to open a new album photo or the just-added family member.', {
+    resource: enumeration(['family', 'photos']), target: str,
+  }, ['resource']),
+  ...navigation,
+  tool('sign_out', 'Sign out when explicitly requested.', {}),
   scheduleQuery,
   tool('open_page', 'Open a caregiver section.', { page: enumeration(caregiverPages) }, ['page']),
-  tool('list_records', 'Read the actual assigned patient records. Use UI results for details.', { resource: enumeration(listNames) }, ['resource']),
-  tool('schedule_change', 'Create a routine/reminder or edit its exact saved title. For missing time or recurrence call with partial data so it can be completed next turn. For a correction use the prior draft/change when possible. Never guess a clock time or AM/PM, omit time if ambiguous. Use 24-hour HH:MM. An explicit date means once.', {
+  tool('list_records', 'Read the actual assigned patient records. Use UI results for details.', { resource: enumeration(listNames), search: str }, ['resource']),
+  tool('schedule_change', 'Create a routine/reminder or edit an exact saved title or one unique date and period. For a time stated as nine when editing a morning entry, use 09:00. For missing time or recurrence call with partial data so it can be completed next turn. For a correction use the prior draft/change when possible. Never guess a clock time or AM/PM, omit time if ambiguous. Use 24-hour HH:MM. An explicit date means once.', {
     resource: enumeration(scheduleNames), operation: enumeration(['create', 'update', 'correct']),
-    title: str, time: str, recurrence: enumeration(['daily', 'weekly', 'once']), date: str,
+    title: str, time: str,
+    matchDate: { ...str, description: 'For updates without a title, the day of the existing occurrence to find (today, tomorrow, or YYYY-MM-DD). This never changes recurrence.' },
+    matchPeriod: enumeration(['morning', 'afternoon', 'evening']), recurrence: enumeration(['daily', 'weekly', 'once']), date: str,
     days: array(enumeration(weekdays)), category: enumeration(scheduleCategories), description: str,
     enabled: flag, voice: flag, visual: flag,
   }, ['operation']),
@@ -57,6 +73,7 @@ const caregiver = [
   tool('set_profile', 'Propose changes to supported patient preferences. Only include explicitly requested settings.', {
     language: enumeration(languages),
     fields: fields({
+      name: str, age: { type: 'integer' }, city: str, preferredName: str, gender: str, timezone: str,
       speakingStyle: str, pace: enumeration(['Slow', 'Normal']), responseLength: enumeration(['Short', 'Moderate', 'Detailed']),
       addressStyle: str, favoriteTopics: str, avoidTopics: str, textSize: enumeration(['Normal', 'Large', 'Extra Large']),
       voiceSpeed: enumeration(['Slow', 'Normal']), simpleInterface: flag, reducedAnimation: flag, highContrast: flag,

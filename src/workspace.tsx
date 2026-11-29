@@ -4,9 +4,9 @@ import { Badge, Brand, Card } from './ui'
 
 type Section = { path: string; title: string }
 
-export function Workspace({ role, sections, connected, pending, error, blocked, onRetry, reloadRequired, onSignOut, signingOut }: {
+export function Workspace({ role, sections, connected, pending, error, blocked, onRetry, reloadRequired, onSignOut, signingOut, agent }: {
   role: 'admin' | 'caregiver'; sections: Section[]; connected?: boolean; pending?: boolean
-  reloadRequired?: boolean; error?: string; blocked?: 'loading' | 'error'; onRetry?: () => void; onSignOut?: () => void; signingOut?: boolean
+  agent?: ReactNode; reloadRequired?: boolean; error?: string; blocked?: 'loading' | 'error'; onRetry?: () => void; onSignOut?: () => void; signingOut?: boolean
 }) {
   const name = role === 'admin' ? 'Admin' : 'Caregiver'
   return <div className={`workspace workspace-${role}`}>
@@ -37,7 +37,7 @@ export function Workspace({ role, sections, connected, pending, error, blocked, 
         {blocked === 'loading' ? <Card><p role="status">Loading patient records…</p></Card>
           : blocked === 'error' ? <Card className="panel"><p role="alert">Patient records could not be loaded. Check the local API, database, and demo seed.</p>
             <button className="button button-secondary" type="button" onClick={onRetry}>Try again</button></Card>
-          : <fieldset className="workspace-fields" disabled={pending || reloadRequired}><Outlet /></fieldset>}
+          : <>{agent && <fieldset className="workspace-fields" disabled={pending || reloadRequired}>{agent}</fieldset>}<fieldset className="workspace-fields" disabled={pending || reloadRequired}><Outlet /></fieldset></>}
       </div>
     </main>
   </div>

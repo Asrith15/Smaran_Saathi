@@ -1,16 +1,18 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { voiceLabel } from './voice-labels'
+import { savedLanguage, saveLanguage } from './spoken-guidance'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { languages } from './demo'
 import { ButtonLink, Card } from './ui'
 
 type Language = typeof languages[number]
-const storageKey = 'smaran-saathi.patient-language'
-const choices: { language: Language; native: string; tag: string }[] = [
+export const languageChoices: { language: Language; native: string; tag: string }[] = [
   { language: 'Tamil', native: 'தமிழ்', tag: 'ta' },
   { language: 'English', native: 'English', tag: 'en' },
   { language: 'Hindi', native: 'हिन्दी', tag: 'hi' },
   { language: 'Telugu', native: 'తెలుగు', tag: 'te' },
   { language: 'Kannada', native: 'ಕನ್ನಡ', tag: 'kn' },
+  { language: 'Bengali', native: 'বাংলা', tag: 'bn' },
   { language: 'Malayalam', native: 'മലയാളം', tag: 'ml' },
 ]
 
@@ -82,7 +84,7 @@ const PatientLanguage = createContext<Language>('English')
 
 export function usePatientLanguage() {
   const language = useContext(PatientLanguage)
-  return { language, t: (text: string) => language === 'Tamil' ? tamil[text] ?? text : text }
+  return { language, t: (text: string) => language === 'Tamil' ? tamil[text] ?? voiceLabel(language, text) : voiceLabel(language, text) }
 }
 
 export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
@@ -91,21 +93,22 @@ export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
   reducedMotion?: boolean
   agent?: ReactNode
 }) {
-  const [language, setLanguage] = useState<Language | undefined>(() => {
-    try {
-      const saved = localStorage.getItem(storageKey)
-      return languages.find(option => option === saved)
-    } catch {
-      return undefined
-    }
-  })
+  const [language, setLanguage] = useState<Language | undefined>(savedLanguage)
   const [choosing, setChoosing] = useState(false)
+  useEffect(() => {
+    function update(event: Event) {
+      const value = (event as CustomEvent<Language>).detail
+      if (languages.includes(value)) { setLanguage(value); setChoosing(false) }
+    }
+    window.addEventListener('smaran-language', update)
+    return () => window.removeEventListener('smaran-language', update)
+  }, [])
   const { pathname } = useLocation()
   const home = pathname.replace(/\/+$/, '') === '/patient'
   const t = (text: string) => language === 'Tamil' ? tamil[text] ?? text : text
 
   function choose(value: Language) {
-    try { localStorage.setItem(storageKey, value) } catch { /* Keep this visit usable when storage is unavailable. */ }
+    saveLanguage(value)
     setLanguage(value)
     setChoosing(false)
   }
@@ -114,7 +117,7 @@ export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
     <Card>
       <h1>Choose your language</h1>
       <p lang="ta">உங்கள் மொழியைத் தேர்ந்தெடுங்கள்</p>
-      <div className="patient-language-grid">{choices.map(({ language: option, native, tag }) =>
+      <div className="patient-language-grid">{languageChoices.map(({ language: option, native, tag }) =>
         <button key={option} type="button" className="button button-secondary" onClick={() => choose(option)}>
           <strong lang={tag}>{native}</strong>{native !== option && <span>{option}</span>}
         </button>)}</div>
@@ -128,7 +131,7 @@ export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
       <nav className="container patient-language-bar" aria-label="Patient navigation">
         {!home && <ButtonLink to="/patient" secondary>{t('Patient home')}</ButtonLink>}
         <button className="button button-secondary" type="button" onClick={() => setChoosing(true)}>
-          {t('Change language')} · <span lang={choices.find(choice => choice.language === language)?.tag}>{choices.find(choice => choice.language === language)?.native}</span>
+          {t('Change language')} · <span lang={languageChoices.find(choice => choice.language === language)?.tag}>{languageChoices.find(choice => choice.language === language)?.native}</span>
         </button>
       </nav>
       {language !== 'English' && <p className="container patient-language-note" lang="en">
