@@ -2,7 +2,7 @@ import type { AgentContextState } from './agent-tools.ts'
 
 type Session = AgentContextState & { expires: number; active?: AbortController }
 const sessions = new Map<string, Session>()
-const ttl = 120_000
+const ttl = 15 * 60_000
 
 function prune(now: number) {
   for (const [key, state] of sessions) if (state.expires <= now && !state.active) sessions.delete(key)

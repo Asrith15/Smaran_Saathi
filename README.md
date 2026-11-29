@@ -27,7 +27,7 @@ The voice/agent integrations need their own valid provider keys for live AI; lea
 
 ## AI agent
 
-Open the caregiver overview or the assigned Patient Mode preview to use the role-aware Gemini agent. Follow the [agent setup and test guide](docs/agent.md) for the server-only keys, supported actions, and fictional-data requirement.
+Open the caregiver overview or the assigned Patient Mode preview to use the role-aware multilingual agent. Sarvam provides speech recognition, the conversational language model, and speech synthesis by default; Gemini remains an optional language-model provider. Follow the [agent setup and test guide](docs/agent.md) for server-only keys, supported actions, and the fictional-data requirement.
 
 For evaluator voice entry, device sign-in, protected photo storage, and the remaining voice coverage, see the [voice-first access guide](docs/voice-access.md).
 

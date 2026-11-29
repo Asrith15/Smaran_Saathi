@@ -10,10 +10,13 @@ import { getPatient } from './patients-repository.ts'
 import { getActivityPreferences, saveActivityPreferences, saveProfile, profileValues } from './patient-settings.ts'
 import { scheduleClock } from './schedule-clock.ts'
 import { remindersForToday } from './schedule-voice.ts'
+import { familyReadout } from './family-voice.ts'
+import type { VoiceLanguage } from './sarvam-voice.ts'
 import type { AgentCall } from './agent-provider.ts'
 
 export type AgentRole = 'caregiver' | 'patient'
 export type AgentContext = { role: AgentRole; patientId: string; userId: string; language: string; now: Date; localDate?: string; voice?: boolean; selectedPhoto?: string }
+export type AgentConversationTurn = { user: string; assistant: string }
 export type AgentEvent = { kind: 'page' | 'activity' | 'story' | 'interface' | 'language' | 'photo' | 'familyPerson' | 'profileEditor' | 'scheduleEditor'; target: string }
 type Row = Record<string, unknown>
 type SavedContact = { name: string; phone: string; relationship: string; email?: string }
@@ -21,7 +24,7 @@ export type Outcome = { tool: string; status: 'success' | 'clarification' | 'con
 type Confirmation = { id: string; summary: string; expires: number; execute: () => Promise<Outcome> }
 type ScheduleName = typeof scheduleNames[number]
 type ScheduleDraft = { resource: ScheduleName; operation: 'create' | 'update'; title?: string; input: Row; id?: string }
-export type AgentContextState = { drafts?: ScheduleDraft[]; lastSchedule?: { resource: ScheduleName; id: string }; lastStory?: string; lastFamily?: string;
+export type AgentContextState = { conversation?: AgentConversationTurn[]; drafts?: ScheduleDraft[]; lastSchedule?: { resource: ScheduleName; id: string }; lastStory?: string; lastFamily?: string;
   memoryPerson?: string; suggestedActivity?: string; lastPhoto?: string; emergencyDraft?: { contactName?: string }; lastSpeech?: { text: string; language: string }; slowSpeech?: boolean;
   recordDraft?: { resource: 'family' | 'photos' | 'stories'; fields: Row }; event?: AgentEvent; confirmation?: Confirmation }
 
@@ -274,7 +277,10 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const person = matches[0]
       state.memoryPerson = person.id
       if (mode === 'describe') {
-        const description = [person.name, person.relationship, person.description, person.details].filter(Boolean).join('. ')
+        const description = familyReadout({
+          name: person.name, relationship: person.relationship, preferredName: person.preferredName,
+          description: person.description, details: person.details,
+        }, language as VoiceLanguage)
         return success(tool, description, { speech: description })
       }
       if (mode === 'show') {
@@ -305,13 +311,6 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
         ? 'You can call a saved contact below. If you need urgent help, call local emergency services now.'
         : 'If you need urgent help, call local emergency services now or ask someone nearby for help.'
       return success(tool, message, { speech: interfaceText(language, message), contacts })
-    }
-    case 'support': {
-      if (role !== 'patient') invalid('agent tool')
-      const args = only(input, ['feeling'])
-      const feeling = choice(args, 'feeling', ['sad', 'happy', 'unsure'])
-      const message = interfaceText(language, feeling === 'sad' ? 'I’m sorry you’re missing someone.' : 'I’m listening.')
-      return success(tool, message, { speech: message })
     }
     case 'speech_control': {
       const action = choice(only(input, ['action']), 'action', ['repeat', 'slower', 'stop'])

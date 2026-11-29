@@ -42,9 +42,6 @@ const patient = [
     mode: enumeration(['offer', 'show', 'describe']), name: str,
     relationship: enumeration(['daughter', 'son', 'mother', 'father', 'sister', 'brother', 'spouse', 'granddaughter', 'grandson']), recent: flag,
   }, ['mode']),
-  tool('support', 'Respond warmly to a feeling without inventing facts or providing medical advice.', {
-    feeling: enumeration(['sad', 'happy', 'unsure']),
-  }, ['feeling']),
   ...navigation,
   scheduleQuery,
   tool('open_page', 'Open a patient section. Use home to stop or leave an activity. ' + moduleHints('patient'), { page: enumeration(patientPages) }, ['page']),

@@ -1,5 +1,5 @@
 import { passkeyRouter } from './passkeys.ts'
-import { agentConfig, geminiProvider, type AgentTool } from './agent-provider.ts'
+import { agentConfig, configuredAgentProvider, type AgentTool } from './agent-provider.ts'
 import { checkClip, maxClipSize, sarvamKey, transcribe } from './sarvam-voice.ts'
 import { clearAgentSession } from './agent-session.ts'
 import { createHash, randomBytes } from 'node:crypto'
@@ -177,7 +177,7 @@ auth.post('/local-evaluation/voice', limitLogin, raw({ type: 'audio/wav', limit:
   res.on('close', () => controller.abort())
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18000)])
   const utterance = await transcribe(checkClip(req.body), 'auto', key, signal)
-  const step = await geminiProvider().begin({
+  const step = await configuredAgentProvider().begin({
     utterance, tools: [entryTool], signal,
     prompt: (req.query.languageOnly === 'true' ? 'Only select a language, never choose a destination. ' : '') + 'Classify the request to select a language or open a role. If the user asks for the caregiver demo, select demo. Never ask for names, emails, passwords or other credentials. Do not return transcripts or free-form replies.',
   })
