@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { ApiError, choice, object, uuid } from './api-validation.ts'
+import { ApiError, choice, object, text, uuid } from './api-validation.ts'
 import { database } from './database.ts'
 import type { VoiceLanguage } from './sarvam-voice.ts'
 import { scheduleClock } from './schedule-clock.ts'
@@ -11,6 +11,7 @@ type Reminder = {
   id: string; title: string; description: string; time: string; due: boolean; voice: boolean
   state: ReminderState | 'open'; responseOptions: Intent[]
 }
+type RoutineOccurrence = { id: string; title: string; description: string; time: string; state: 'done' | 'open' }
 
 // Fixed SQL for daily, selected ISO weekday, and one-time occurrences.
 const insideDay = `r.enabled AND (r.recurrence = 'daily' OR
@@ -32,6 +33,31 @@ export async function remindersForToday(patientId: string, clock: Now, id?: stri
     ORDER BY r.scheduled_time, r.id
   `, [patientId, clock.date, clock.weekday, clock.time, id ?? null])
   return rows
+}
+
+export async function routinesForToday(patientId: string, clock: Now) {
+  const { rows } = await database.query<RoutineOccurrence>(`
+    SELECT r.id, r.title, coalesce(r.description, '') AS description,
+      to_char(r.scheduled_time, 'HH24:MI') AS time, coalesce(o.state, 'open') AS state
+    FROM routines r LEFT JOIN routine_occurrences o ON o.routine_id=r.id AND o.local_date=$2
+    WHERE r.patient_id=$1 AND r.enabled AND ${insideDay}
+    ORDER BY r.scheduled_time,r.display_order,r.id
+  `, [patientId, clock.date, clock.weekday])
+  return rows
+}
+
+export async function saveRoutineState(patientId: string, clock: Now, id: string) {
+  const { rows: [updated] } = await database.query<{ state: 'done' }>(`
+    INSERT INTO routine_occurrences (routine_id, local_date, state)
+    SELECT r.id, $2::date, 'done' FROM routines r
+    WHERE r.patient_id=$1 AND r.id=$4 AND ${insideDay} AND r.enabled
+      AND r.scheduled_time <= $5::time
+    ON CONFLICT (routine_id, local_date) DO UPDATE SET
+      state='done', updated_at=CASE WHEN routine_occurrences.state='done' THEN routine_occurrences.updated_at ELSE now() END
+    RETURNING state
+  `, [patientId, clock.date, clock.weekday, id, clock.time])
+  if (!updated) throw new ApiError(404, 'This routine is not available to mark as done.')
+  return updated.state
 }
 
 export async function activeReminder(patientId: string, clock: Now, input: Record<string, unknown>) {
@@ -59,6 +85,19 @@ export async function saveReminderState(patientId: string, clock: Now, id: strin
 }
 
 export const scheduleApi = Router()
+scheduleApi.get('/routines', async (_req, res) => {
+  const clock = patientClock(res.locals.patient)
+  res.json({ data: { date: clock.date, items: await routinesForToday(res.locals.patientId, clock) } })
+})
+
+scheduleApi.post('/routine-state', async (req, res) => {
+  const body = object(req.body)
+  const id = uuid(body.routineId, 'routine ID')
+  const clock = patientClock(res.locals.patient)
+  if (text(body, 'date', 10, true) !== clock.date) throw new ApiError(409, 'The local day has changed. Refresh today’s routines.')
+  res.json({ data: { state: await saveRoutineState(res.locals.patientId, clock, id) } })
+})
+
 scheduleApi.get('/reminders', async (_req, res) => {
   const clock = patientClock(res.locals.patient)
   res.json({ data: { date: clock.date, items: await remindersForToday(res.locals.patientId, clock) } })

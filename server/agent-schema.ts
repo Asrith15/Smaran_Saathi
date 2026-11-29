@@ -53,6 +53,7 @@ export const patientIdentityFields = ['name', 'age', 'city', 'dateOfBirth', 'pho
 const caregiver = [
   tool('open_profile_editor', 'Open the assigned patient profile editor and focus photograph, contacts, or details.', { section: enumeration(['photo', 'contacts', 'details']) }, ['section']),
   tool('update_emergency_phone', 'Change a saved emergency contact phone. Omit missing fields to ask for them. Never invent a phone number.', { name: str, phone: str }, []),
+  tool('read_patient_update', 'Read recorded patient activities, reminder responses, and today’s routine completion states. Report a routine as done only when its saved occurrence state is done; distinguish upcoming and unmarked routines.', {}),
   tool('activity_progress', 'Read today’s or a specific date’s recorded patient activity. Open progress if requested.', { day: str, open: flag }, ['day']),
   tool('open_photo_editor', 'Open the file and camera controls for an exact named family member or album photo. Leave target blank to open a new album photo or the just-added family member.', {
     resource: enumeration(['family', 'photos']), target: str,

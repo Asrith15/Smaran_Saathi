@@ -16,6 +16,72 @@ type ReminderList = { date: string; items: Item[] }
 type VoiceResult = { reply: string; audio: AudioData | null; state?: ResponseState }
 type Phase = 'Ready' | 'Allow microphone' | 'Listening' | 'Thinking' | 'Speaking' | 'Error'
 
+type RoutineItem = { id: string; title: string; description: string; time: string; state: 'done' | 'open' }
+type RoutineList = { date: string; items: RoutineItem[] }
+
+export function ConnectedRoutines({ patientId }: { patientId: string }) {
+  const { t } = usePatientLanguage()
+  const [list, setList] = useState<RoutineList>()
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
+  const [saving, setSaving] = useState('')
+
+  async function refresh(signal?: AbortSignal) {
+    setLoading(true)
+    setError(false)
+    try {
+      const result = await request<RoutineList>(`/patients/${patientId}/schedule/routines`, undefined,
+        signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : undefined)
+      if (!signal?.aborted) setList(result)
+    } catch {
+      if (!signal?.aborted) setError(true)
+    } finally {
+      if (!signal?.aborted) setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void refresh(controller.signal)
+    return () => controller.abort()
+  }, [patientId])
+
+  async function markDone(item: RoutineItem) {
+    if (!list || item.state === 'done' || saving) return
+    setSaving(item.id)
+    try {
+      const result = await request<{ state: 'done' }>(`/patients/${patientId}/schedule/routine-state`, {
+        method: 'POST', body: { routineId: item.id, date: list.date },
+      })
+      setList(previous => previous ? {
+        ...previous, items: previous.items.map(row => row.id === item.id ? { ...row, state: result.state } : row),
+      } : previous)
+    } catch {
+      setError(true)
+    } finally {
+      setSaving('')
+    }
+  }
+
+  if (loading) return <Card><p role="status">{t('Loading routines…')}</p></Card>
+  if (error || !list) return <div role="alert"><Card className="panel">
+    <p>{t('Routine progress could not be loaded. Try again.')}</p>
+    <button className="button button-secondary" type="button" onClick={() => void refresh()}>{t('Try again')}</button>
+  </Card></div>
+  if (!list.items.length) return <Card><p>{t('No routines are scheduled today.')}</p></Card>
+  return <ul className="today-grid">
+    {list.items.map(item => <li key={item.id} className="card today-card">
+      <time dateTime={item.time}>{formatTime(item.time)}</time>
+      <h3>{item.title}</h3>
+      {item.description && <p>{item.description}</p>}
+      {item.state === 'done'
+        ? <Badge>{t('Done')}</Badge>
+        : <button className="button button-secondary" type="button" disabled={!!saving}
+          onClick={() => void markDone(item)}>{t(saving === item.id ? 'Saving changes…' : 'Mark as done')}</button>}
+    </li>)}
+  </ul>
+}
+
 export function ConnectedSchedule({ patientId, gentle }: { patientId: string; gentle: boolean }) {
   const { language, t } = usePatientLanguage()
   const examples = schedulePhrases[language]

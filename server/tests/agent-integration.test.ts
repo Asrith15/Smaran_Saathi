@@ -28,13 +28,24 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   const path = `/patients/${patientId}/agent`
   const prefix = `Agent test ${randomBytes(5).toString('hex')}`
   const users: string[] = []
+  const activityHistory: string[] = []
   let calls: AgentCall[] = []
   let providerCalls = 0
+  let speechCalls = 0
   const modelRequests: Record<string, any>[] = []
+  const speechFixture = Buffer.alloc(48)
+  speechFixture.write('RIFF', 0)
+  speechFixture.write('WAVE', 8)
   const original = globalThis.fetch
   t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
     const url = new URL(input)
     if (url.origin === origin) return original(input, init)
+    if (url.origin === 'https://api.sarvam.ai') {
+      speechCalls++
+      const body = JSON.parse(String(init?.body))
+      assert.equal(body.language_code, 'ta-IN')
+      return Response.json({ audios: [speechFixture.toString('base64')] })
+    }
     assert.equal(url.origin, 'https://generativelanguage.googleapis.com')
     providerCalls++
     const body = JSON.parse(String(init?.body))
@@ -56,6 +67,7 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
     }
     await database.query('DELETE FROM family_photos WHERE patient_id=$1 AND caption LIKE $2', [patientId, prefix + '%'])
     await database.query('DELETE FROM family_members WHERE patient_id=$1 AND name LIKE $2', [patientId, prefix + '%'])
+    await database.query('DELETE FROM patient_activity_history WHERE id=ANY($1::uuid[])', [activityHistory])
     await database.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [users])
     await database.end()
   })
@@ -256,6 +268,33 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   const blocked = await turn(patientPreview, 'patient', 'delete something', { name: 'delete_record', args: { resource: 'routines', target: base.title } })
   assert.equal(blocked.outcomes[0].status, 'failed')
   await request(path + '/patient/stop', 204, patientPreview, {})
+  const { rows: [activity] } = await database.query<{ id: string }>("SELECT id FROM activities WHERE id='pictures'")
+  const { rows: [historyEntry] } = await database.query<{ id: string }>(
+    'INSERT INTO patient_activity_history (patient_id,activity_id) VALUES ($1,$2) RETURNING id',
+    [patientId, activity.id],
+  )
+  activityHistory.push(historyEntry.id)
+  const completedRoutineTitle = prefix + ' Completed Routine'
+  await turn(caregiver, 'caregiver', 'Add a morning routine.', change({
+    ...base, title: completedRoutineTitle, time: '00:00',
+  }))
+  const completedRoutine = (await listResource('routines', patientId)).find(row => row.title === completedRoutineTitle)
+  assert(completedRoutine)
+  const todayRoutines = await request(`/patients/${patientId}/schedule/routines`, 200, patientPreview)
+  assert(todayRoutines.data.items.some((row: any) => row.id === completedRoutine.id && row.state === 'open'))
+  const routineCompletion = await request(`/patients/${patientId}/schedule/routine-state`, 200, patientPreview, {
+    routineId: completedRoutine.id, date: todayRoutines.data.date,
+  })
+  assert.equal(routineCompletion.data.state, 'done')
+  const updateReader = await staff(true)
+  calls = [{ name: 'read_patient_update', args: {} }]
+  const patientUpdate = await request(path + '/caregiver/turn', 200, updateReader, {
+    utterance: "Get today's patient update", language: 'Tamil', speak: true,
+  })
+  assert(patientUpdate.data.outcomes[0].rows.some((row: string) => row.includes('படங்களைப் பொருத்துதல் (1)')))
+  assert(patientUpdate.data.outcomes[0].rows.some((row: string) => row.includes('முடித்த வழக்கங்கள்') && row.includes(completedRoutineTitle)))
+  assert(patientUpdate.data.audio)
+  assert.equal(speechCalls, 1)
   // Exercise the spoken planner branch with real assigned PostgreSQL records.
   const id = (await request('/auth/session', 200, records)).data.id
   const voiceState: AgentContextState = {}

@@ -9,7 +9,7 @@ import { deleteResource, getResource, listResource, resourceNames, saveResource,
 import { getPatient } from './patients-repository.ts'
 import { getActivityPreferences, saveActivityPreferences, saveProfile, profileValues } from './patient-settings.ts'
 import { scheduleClock } from './schedule-clock.ts'
-import { remindersForToday } from './schedule-voice.ts'
+import { remindersForToday, routinesForToday } from './schedule-voice.ts'
 import { familyReadout } from './family-voice.ts'
 import type { VoiceLanguage } from './sarvam-voice.ts'
 import type { AgentCall } from './agent-provider.ts'
@@ -436,6 +436,45 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
         state.emergencyDraft = undefined
         return success(tool, 'Saved.', { changed: true })
       })
+    }
+    case 'read_patient_update': {
+      only(input, [])
+      if (role !== 'caregiver') invalid('agent tool')
+      const [activityResult, reminders, routines] = await Promise.all([
+        database.query<{ id: string; name: string; completions: number }>(`
+          SELECT a.id, a.name, count(*)::int AS completions
+          FROM patient_activity_history h JOIN activities a ON a.id=h.activity_id
+          WHERE h.patient_id=$1 AND (h.completed_at AT TIME ZONE $2)::date=$3::date
+          GROUP BY a.id, a.name ORDER BY a.name
+        `, [patientId, zone, clock.date]),
+        remindersForToday(patientId, clock),
+        routinesForToday(patientId, clock),
+      ])
+      const activityNames = activityResult.rows.map(row =>
+        `${interfaceText(language, row.name)} (${row.completions})`)
+      const completedReminders = reminders.filter(item => item.state === 'done').map(item => item.title)
+      const laterReminders = reminders.filter(item => item.state === 'later').map(item => item.title)
+      const waitingReminders = reminders.filter(item => item.state === 'open').map(item => item.title)
+      const completedRoutines = routines.filter(row => row.state === 'done')
+        .map(row => `${localClockLabel(row.time, language)} · ${row.title}`)
+      const waitingRoutines = routines.filter(row => row.state === 'open' && row.time <= clock.time)
+        .map(row => `${localClockLabel(row.time, language)} · ${row.title}`)
+      const upcomingRoutines = routines.filter(row => row.state === 'open' && row.time > clock.time)
+        .map(row => `${localClockLabel(row.time, language)} · ${row.title}`)
+      const rows: string[] = []
+      if (activityNames.length) rows.push(`${interfaceText(language, 'Completed activities')}: ${activityNames.join(', ')}`)
+      if (completedRoutines.length) rows.push(`${interfaceText(language, 'Routines marked complete')}: ${completedRoutines.join(', ')}`)
+      if (waitingRoutines.length) rows.push(`${interfaceText(language, 'Routines not marked complete')}: ${waitingRoutines.join(', ')}`)
+      if (upcomingRoutines.length) rows.push(`${interfaceText(language, 'Upcoming routines')}: ${upcomingRoutines.join(', ')}`)
+      if (completedReminders.length) rows.push(`${interfaceText(language, 'Reminders marked done')}: ${completedReminders.join(', ')}`)
+      if (laterReminders.length) rows.push(`${interfaceText(language, 'Reminders marked for later')}: ${laterReminders.join(', ')}`)
+      if (waitingReminders.length) rows.push(`${interfaceText(language, 'Still awaiting a reminder response')}: ${waitingReminders.join(', ')}`)
+      if (!activityNames.length && !completedReminders.length && !laterReminders.length && !waitingReminders.length) {
+        rows.push(interfaceText(language, 'No activity or reminder responses are recorded for today.'))
+      }
+      if (!routines.length) rows.push(interfaceText(language, 'No routines are scheduled today.'))
+      const message = interfaceText(language, 'Today’s patient update')
+      return success(tool, message, { rows, speech: [message, ...rows].join('. ') })
     }
     case 'activity_progress': {
       const args = only(input, ['day', 'open'])
