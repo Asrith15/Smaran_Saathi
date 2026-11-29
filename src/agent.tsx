@@ -479,5 +479,6 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       <button type="button" className="button button-secondary" onClick={() => void testMicrophone()} disabled={active || microphoneTest}>{label('Test microphone')}</button>
     </div>
     <p>{label('Say a short phrase. Nothing is sent to the server.')}</p>
+    <p>{label('This test only checks microphone capture; agent voice also requires a server-side SARVAM_API_KEY.')}</p>
   </Card>
 }
