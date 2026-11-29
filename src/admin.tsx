@@ -28,10 +28,10 @@ export function AdminOverview({ caregivers, patients }: { caregivers: Caregiver[
   </>
 }
 
-export function CaregiverManagement({ caregivers, patients, onChange }: {
+export function CaregiverManagement({ caregivers, patients, onSave }: {
   caregivers: Caregiver[]
   patients: DemoPatient[]
-  onChange: (caregivers: Caregiver[]) => void
+  onSave: (person: Caregiver, password?: string) => Promise<boolean>
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
@@ -48,7 +48,7 @@ export function CaregiverManagement({ caregivers, patients, onChange }: {
     setDraft(person)
   }
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draft) return
     const name = draft.name.trim()
@@ -57,19 +57,19 @@ export function CaregiverManagement({ caregivers, patients, onChange }: {
       setError(name ? 'That email is already used by another caregiver.' : 'Enter the caregiver’s name.')
       return
     }
-    const entry = { ...draft, id: draft.id || crypto.randomUUID(), name, email }
-    onChange(draft.id ? caregivers.map(person => person.id === entry.id ? entry : person) : [...caregivers, entry])
-    setStatus(draft.id ? `Updated ${entry.name}.` : `Added ${entry.name} to the demo.`)
+    const password = String(new FormData(event.currentTarget).get('password') ?? '')
+    if (!await onSave({ ...draft, name, email }, password || undefined)) return
+    setStatus(draft.id ? `Updated ${name}.` : `Added ${name} to the workspace.`)
     setDraft(null)
   }
 
-  function toggle(person: Caregiver) {
-    onChange(caregivers.map(entry => entry.id === person.id ? { ...entry, active: !entry.active } : entry))
+  async function toggle(person: Caregiver) {
+    if (!await onSave({ ...person, active: !person.active })) return
     setStatus(`${person.name} is now ${person.active ? 'inactive' : 'active'}. Existing assignments were kept.`)
   }
 
   return <>
-    <PageHeader title="Caregivers" description="Create, edit, and manage demo caregiver accounts." />
+    <PageHeader title="Caregivers" description="Create, edit, and manage caregiver accounts." />
     <div className="toolbar">
       <label>Search caregivers<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or email" /></label>
       <label>Account status<select value={filter} onChange={event => setFilter(event.target.value)}>
@@ -79,11 +79,14 @@ export function CaregiverManagement({ caregivers, patients, onChange }: {
     </div>
     {draft && <Card className="panel">
       <h2>{draft.id ? 'Edit caregiver' : 'Add caregiver'}</h2>
-      <form className="demo-form" onSubmit={save}>
+      <form className="demo-form" key={draft.id} onSubmit={save}>
         <label>Full name<input autoFocus required value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
         <label>Email address<input type="email" required value={draft.email} onChange={event => setDraft({ ...draft, email: event.target.value })} /></label>
+        <label>{draft.id ? 'New password (optional)' : 'Initial password'}
+          <input name="password" type="password" autoComplete="new-password" required={!draft.id} minLength={12} maxLength={72} />
+        </label>
         {error && <p role="alert" className="form-error">{error}</p>}
-        <div className="action-row"><button className="button">Save demo changes</button><button type="button" className="button button-secondary" onClick={() => setDraft(null)}>Cancel</button></div>
+        <div className="action-row"><button className="button">Save caregiver</button><button type="button" className="button button-secondary" onClick={() => setDraft(null)}>Cancel</button></div>
       </form>
     </Card>}
     <p role="status" className="feedback">{status}</p>
@@ -103,24 +106,24 @@ export function CaregiverManagement({ caregivers, patients, onChange }: {
   </>
 }
 
-export function PatientManagement({ caregivers, patients, onChange }: {
+export function PatientManagement({ caregivers, patients, onAssign }: {
   caregivers: Caregiver[]
   patients: DemoPatient[]
-  onChange: (patients: DemoPatient[]) => void
+  onAssign: (id: string, caregiverId: string) => Promise<boolean>
 }) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const search = query.trim().toLowerCase()
   const visible = patients.filter(patient => `${patient.name} ${patient.city}`.toLowerCase().includes(search))
 
-  function assign(patient: DemoPatient, caregiverId: string) {
-    onChange(patients.map(entry => entry.id === patient.id ? { ...entry, caregiverId } : entry))
+  async function assign(patient: DemoPatient, caregiverId: string) {
+    if (!await onAssign(patient.id, caregiverId)) return
     const caregiver = caregivers.find(person => person.id === caregiverId)
     setStatus(caregiver ? `Assigned ${patient.name} to ${caregiver.name}.` : `${patient.name} is now unassigned.`)
   }
 
   return <>
-    <PageHeader title="Patients" description="Search demo patients and update their caregiver assignments." />
+    <PageHeader title="Patients" description="Search patients and update their caregiver assignments." />
     <div className="toolbar"><label>Search patients<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or city" /></label></div>
     <p role="status" className="feedback">{status}</p>
     <Card className="panel">
@@ -143,13 +146,13 @@ export function PatientManagement({ caregivers, patients, onChange }: {
 
 export function SystemStatus() {
   return <>
-    <PageHeader title="System status" description="See which parts of the demo are available." />
+    <PageHeader title="System status" description="See which services are available in this workspace." />
     <Card className="panel">
       <h2>Service availability</h2>
       <dl className="status-list">
-        <div><dt>Workspace interface</dt><dd><Badge>Available in demo</Badge></dd></div>
-        <div><dt>Account authentication</dt><dd><Badge tone="sand">Planned</Badge></dd></div>
-        <div><dt>Patient data storage</dt><dd><Badge tone="sand">Planned</Badge></dd></div>
+        <div><dt>Workspace interface</dt><dd><Badge>Available</Badge></dd></div>
+        <div><dt>Account authentication</dt><dd><Badge>Available</Badge></dd></div>
+        <div><dt>Patient data storage</dt><dd><Badge>Available</Badge></dd></div>
         <div><dt>Voice services</dt><dd><Badge tone="sand">Planned</Badge></dd></div>
       </dl>
     </Card>

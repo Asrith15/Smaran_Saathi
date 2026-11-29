@@ -311,3 +311,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 }
 
 .workspace-fields { display: grid; gap: 1.3rem; min-inline-size: 0; }
+
+.staff-login-form { width: 100%; }
+.staff-sidebar-actions { display: grid; justify-items: start; gap: .7rem; }

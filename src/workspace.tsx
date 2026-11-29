@@ -4,9 +4,9 @@ import { Badge, Brand, Card } from './ui'
 
 type Section = { path: string; title: string }
 
-export function Workspace({ role, sections, connected, pending, error, blocked, onRetry, reloadRequired }: {
+export function Workspace({ role, sections, connected, pending, error, blocked, onRetry, reloadRequired, onSignOut, signingOut }: {
   role: 'admin' | 'caregiver'; sections: Section[]; connected?: boolean; pending?: boolean
-  reloadRequired?: boolean; error?: string; blocked?: 'loading' | 'error'; onRetry?: () => void
+  reloadRequired?: boolean; error?: string; blocked?: 'loading' | 'error'; onRetry?: () => void; onSignOut?: () => void; signingOut?: boolean
 }) {
   const name = role === 'admin' ? 'Admin' : 'Caregiver'
   return <div className={`workspace workspace-${role}`}>
@@ -17,13 +17,18 @@ export function Workspace({ role, sections, connected, pending, error, blocked, 
         <NavLink to={`/${role}`} end>Overview</NavLink>
         {sections.map(({ path, title }) => <NavLink key={path} to={path}>{title}</NavLink>)}
       </nav>
-      <Link className="sidebar-home" to="/">Back to home</Link>
+      <div className="staff-sidebar-actions">
+        <Link className="sidebar-home" to="/">Back to home</Link>
+        {onSignOut && <button className="button button-secondary" type="button" disabled={pending || signingOut} onClick={onSignOut}>
+          {signingOut ? 'Signing out…' : 'Sign out'}
+        </button>}
+      </div>
     </aside>
     <main className="workspace-main">
       <div className="workspace-content">
         <div className="demo-notice">
           <Badge tone={role === 'admin' ? 'lavender' : 'sand'}>{connected ? 'Local database' : 'Demo mode'}</Badge>
-          <p>{connected ? 'Changes persist in PostgreSQL. Playback history is session-only.'
+          <p>{connected ? (role === 'admin' ? 'Account and assignment changes are saved.' : 'Changes persist in PostgreSQL. Playback history is session-only.')
             : blocked ? 'Connecting to the local API.' : 'Sample data. Changes reset when you reload.'}</p>
         </div>
         {error && <p role="alert">{error}</p>}

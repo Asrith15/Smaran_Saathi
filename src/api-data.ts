@@ -5,12 +5,13 @@ import type { AlbumPhoto, FamilyCollection, FamilyMember } from './family-data'
 import type { PatientSchedule, ScheduleEntry } from './schedule-data'
 import type { Story, StoryLibrary } from './story-data'
 
-type ApiPatient = Omit<DemoPatient, 'caregiverId' | 'age'> & { caregiverIds: string[]; age: number | null }
+type ApiPatient = Omit<DemoPatient, 'caregiverId' | 'age'> & { caregiverIds?: string[]; age: number | null }
+export type StaffSession = Caregiver & { role: 'admin' | 'caregiver' }
 type ApiStory = Story & { enabled: boolean }
 type StoryPreferences = Omit<StoryLibrary, 'custom' | 'samples' | 'history'>
 export type CatalogEntry = { id: string; name: string; description: string; enabled: boolean }
 
-class RequestError extends Error {
+export class RequestError extends Error {
   readonly status: number
 
   constructor(status: number, message: string) {
@@ -19,7 +20,7 @@ class RequestError extends Error {
   }
 }
 
-async function request<T>(path: string, options?: { method: string; body?: unknown }, signal?: AbortSignal): Promise<T> {
+export async function request<T>(path: string, options?: { method: string; body?: unknown }, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method: options?.method, signal: signal ?? AbortSignal.timeout(12000),
     headers: options?.body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -36,8 +37,7 @@ async function request<T>(path: string, options?: { method: string; body?: unkno
 
 type PatientData = { family: FamilyCollection; schedule: PatientSchedule; activity: ActivitySettings; library: StoryLibrary }
 type ApiData = {
-  caregiver: Caregiver
-  patientId: string
+  caregivers: Caregiver[]
   patients: DemoPatient[]
   catalog: CatalogEntry[]
   records: Record<string, PatientData>
@@ -69,26 +69,24 @@ async function loadPatient(id: string, signal: AbortSignal): Promise<PatientData
   }
 }
 
-async function load(signal: AbortSignal): Promise<State> {
-  let context: { patientId: string; caregiver: Caregiver }
-  try {
-    context = await request('/demo-context', undefined, signal)
-  } catch (error) {
-    if (import.meta.env.DEV && import.meta.env.VITE_DATA_MODE !== 'api' &&
-      (error instanceof TypeError || (error instanceof RequestError && error.status === 502))) {
-      return { mode: 'demo' }
+async function load(user: StaffSession, signal: AbortSignal): Promise<ApiData> {
+  if (user.role === 'admin') {
+    const [rows, caregivers] = await Promise.all([
+      request<ApiPatient[]>('/admin/patients', undefined, signal),
+      request<Caregiver[]>('/admin/caregivers', undefined, signal),
+    ])
+    return {
+      patients: rows.map(({ caregiverIds, age, ...patient }) => ({ ...patient, age: age ?? undefined, caregiverId: caregiverIds?.[0] ?? '' })),
+      caregivers, catalog: [], records: {},
     }
-    throw error
   }
+
   const [rows, catalog] = await Promise.all([
     request<ApiPatient[]>('/patients', undefined, signal), request<CatalogEntry[]>('/activities', undefined, signal),
   ])
-  const patients = rows.map(({ caregiverIds, age, ...patient }) => ({
-    ...patient, age: age ?? undefined, caregiverId: caregiverIds.includes(context.caregiver.id) ? context.caregiver.id : '',
-  }))
-  const ids = [...new Set([...patients.filter(patient => patient.caregiverId).map(patient => patient.id), context.patientId])]
-  const records = Object.fromEntries(await Promise.all(ids.map(async id => [id, await loadPatient(id, signal)])))
-  return { mode: 'api', data: { ...context, patients, catalog, records } }
+  const patients = rows.map(({ age, ...patient }) => ({ ...patient, age: age ?? undefined, caregiverId: user.id }))
+  const records = Object.fromEntries(await Promise.all(patients.map(async ({ id }) => [id, await loadPatient(id, signal)])))
+  return { patients, catalog, records, caregivers: [] }
 }
 
 type Item = { id: string }
@@ -104,10 +102,10 @@ async function saveList<T extends Item>(path: string, before: T[], after: T[], b
   }
 }
 
-export function useApiData() {
-  const [state, setState] = useState<State>(() =>
-    import.meta.env.VITE_DATA_MODE === 'demo' || (!import.meta.env.DEV && import.meta.env.VITE_DATA_MODE !== 'api')
-      ? { mode: 'demo' } : { mode: 'loading' })
+export function useApiData(user: StaffSession | null, onExpired: () => void) {
+  const [state, setState] = useState<State>(() => ({ mode: user ? 'loading' : 'demo' }))
+  const expired = useRef(onExpired)
+  expired.current = onExpired
   const [attempt, setAttempt] = useState(0)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -115,40 +113,34 @@ export function useApiData() {
   const busy = useRef(false)
 
   useEffect(() => {
-    if (state.mode !== 'loading') return
+    if (state.mode !== 'loading' || !user) return
     const controller = new AbortController()
-    load(AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])).then(result => {
-      if (!controller.signal.aborted) setState(result)
-    }).catch(() => {
-      if (!controller.signal.aborted) setState({ mode: 'error' })
+    load(user, AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])).then(result => {
+      if (!controller.signal.aborted) setState({ mode: 'api', data: result })
+    }).catch(error => {
+      if (controller.signal.aborted) return
+      if (error instanceof RequestError && error.status === 401) expired.current()
+      else setState({ mode: 'error' })
     })
     return () => controller.abort()
-  }, [state.mode, attempt])
+  }, [state.mode, attempt, user])
 
-  async function write(id: string, action: (path: string, record: PatientData) => Promise<void>, refreshProfile = false) {
-    if (state.mode !== 'api' || reloadRequired || busy.current || !state.data.records[id]) return false
+  async function perform(action: () => Promise<void>, refresh: () => Promise<void>) {
+    if (reloadRequired || busy.current) return false
     busy.current = true
     setPending(true)
     setError('')
     let committed = false
     try {
-      await action(`/patients/${id}`, state.data.records[id])
+      await action()
       committed = true
-      const signal = AbortSignal.timeout(12000)
-      const [record, profile] = await Promise.all([
-        loadPatient(id, signal),
-        refreshProfile ? request<Omit<ApiPatient, 'caregiverIds'>>(`/patients/${id}`, undefined, signal) : undefined,
-      ])
-      setState(current => current.mode === 'api' ? {
-        mode: 'api',
-        data: {
-          ...current.data, records: { ...current.data.records, [id]: record },
-          patients: profile ? current.data.patients.map(patient => patient.id === id
-            ? { ...patient, ...profile, age: profile.age ?? undefined } : patient) : current.data.patients,
-        },
-      } : current)
+      await refresh()
       return true
     } catch (failure) {
+      if (failure instanceof RequestError && failure.status === 401) {
+        expired.current()
+        return false
+      }
       const uncertain = !(failure instanceof RequestError) || [502, 504].includes(failure.status)
       setReloadRequired(committed || uncertain)
       setError(committed ? 'The change was saved, but data could not be refreshed. Reload to see the latest records.'
@@ -161,9 +153,41 @@ export function useApiData() {
     }
   }
 
+  async function write(id: string, action: (path: string, record: PatientData) => Promise<void>, refreshProfile = false) {
+    if (state.mode !== 'api' || !state.data.records[id]) return false
+    return perform(() => action(`/patients/${id}`, state.data.records[id]), async () => {
+      const signal = AbortSignal.timeout(12000)
+      const [record, profile] = await Promise.all([
+        loadPatient(id, signal),
+        refreshProfile ? request<ApiPatient>(`/patients/${id}`, undefined, signal) : undefined,
+      ])
+      setState(current => current.mode === 'api' ? {
+        mode: 'api',
+        data: {
+          ...current.data, records: { ...current.data.records, [id]: record },
+          patients: profile ? current.data.patients.map(patient => patient.id === id
+            ? { ...patient, ...profile, age: profile.age ?? undefined } : patient) : current.data.patients,
+        },
+      } : current)
+    })
+  }
+
+  async function adminWrite(path: string, method: string, body: unknown) {
+    if (user?.role !== 'admin' || state.mode !== 'api') return false
+    return perform(async () => { await request(path, { method, body }) }, async () => {
+      setState({ mode: 'api', data: await load(user, AbortSignal.timeout(12000)) })
+    })
+  }
+
   return {
     state, pending, error, reloadRequired,
     retry: () => { setState({ mode: 'loading' }); setAttempt(current => current + 1) },
+    saveCaregiver: (person: Caregiver, password?: string) => adminWrite(
+      person.id ? `/admin/caregivers/${person.id}` : '/admin/caregivers', person.id ? 'PUT' : 'POST', { ...person, password },
+    ),
+    assignCaregiver: (id: string, caregiverId: string) => adminWrite(
+      `/admin/patients/${id}/assignment`, 'PUT', { caregiverId: caregiverId || null },
+    ),
     saveProfile: (patient: DemoPatient) => write(patient.id, async path => {
       await request(path, { method: 'PUT', body: patient })
     }, true),

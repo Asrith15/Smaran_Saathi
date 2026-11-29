@@ -33,18 +33,22 @@ const profileFields = `
     'reducedAnimation', reduced_animation, 'highContrast', high_contrast
   ) AS profile`
 
-export async function listPatients() {
+export async function listPatients(caregiverId: string) {
   const { rows } = await database.query(`
-    SELECT ${profileFields},
-      (SELECT coalesce(json_agg(caregiver_id ORDER BY caregiver_id), '[]')
-        FROM caregiver_patient_assignments WHERE patient_id = patients.id) AS "caregiverIds"
-    FROM patients ORDER BY name, id
-  `)
+    SELECT ${profileFields}
+    FROM patients WHERE EXISTS (
+      SELECT 1 FROM caregiver_patient_assignments WHERE patient_id=patients.id AND caregiver_id=$1
+    ) ORDER BY name,id
+  `, [caregiverId])
   return rows
 }
 
-export async function getPatient(id: string) {
-  return (await database.query(`SELECT ${profileFields} FROM patients WHERE id = $1`, [id])).rows[0]
+export async function getPatient(id: string, caregiverId: string) {
+  return (await database.query(`
+    SELECT ${profileFields} FROM patients WHERE id=$1 AND EXISTS (
+      SELECT 1 FROM caregiver_patient_assignments WHERE patient_id=$1 AND caregiver_id=$2
+    )
+  `, [id, caregiverId])).rows[0]
 }
 
 export async function updatePatient(id: string, fields: unknown[]) {

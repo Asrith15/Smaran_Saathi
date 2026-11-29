@@ -1,4 +1,6 @@
 import { Router, type ErrorRequestHandler } from 'express'
+import { adminApi } from './admin-api.ts'
+import { auth, requireStaff, verifyOrigin } from './auth.ts'
 import { database } from './database.ts'
 import { getPatient, listPatients, updatePatient } from './patients-repository.ts'
 import { patientResources } from './patient-resources.ts'
@@ -12,17 +14,12 @@ api.use((_req, res, next) => {
   next()
 })
 
-api.get('/demo-context', async (_req, res) => {
-  const caregiverId = '10000000-0000-4000-8000-000000000002'
-  const patientId = '20000000-0000-4000-8000-000000000001'
-  const { rows: [caregiver] } = await database.query(
-    "SELECT id, name, email, active FROM users WHERE id=$1 AND role='caregiver'", [caregiverId],
-  )
-  if (!caregiver || !await getPatient(patientId)) throw new ApiError(404, 'Demo records have not been seeded.')
-  res.json({ data: { patientId, caregiver } })
-})
+api.use(verifyOrigin)
+api.use('/auth', auth)
+api.use('/admin', adminApi)
+api.use(requireStaff('caregiver'))
 
-api.get('/patients', async (_req, res) => res.json({ data: await listPatients() }))
+api.get('/patients', async (_req, res) => res.json({ data: await listPatients(res.locals.user.id) }))
 api.get('/activities', async (_req, res) => {
   const { rows } = await database.query('SELECT id, name, category, description, difficulty, enabled FROM activities ORDER BY created_at, id')
   res.json({ data: rows })
@@ -30,7 +27,7 @@ api.get('/activities', async (_req, res) => {
 
 api.use('/patients/:patientId', async (req, res, next) => {
   const id = uuid(req.params.patientId, 'patient ID')
-  const record = await getPatient(id)
+  const record = await getPatient(id, res.locals.user.id)
   if (!record) throw new ApiError(404, 'Patient not found.')
   res.locals.patientId = id
   res.locals.patient = record
