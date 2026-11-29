@@ -1,4 +1,3 @@
-import { languageTags } from './spoken-guidance'
 import { LiveFamilyVoice, type FamilyVoiceSelection } from './live-family-voice'
 import { usePatientVoice } from './voice-client'
 import { usePatientLanguage } from './patient-language'
@@ -71,8 +70,7 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
       return
     }
 
-    const camera = data.get('camera')
-    const picked = camera instanceof File && camera.size ? camera : data.get('photo')
+    const picked = data.get('photo')
     let photo = data.has('removePhoto') ? null : currentPhoto ?? null
     if (picked instanceof File && picked.name) {
       if (!imageTypes.includes(picked.type) || picked.size > 5 * 1024 * 1024) {
@@ -136,16 +134,7 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
             </select>
           </div>
         </>}
-        <button type="button" className="button button-secondary" onClick={() => {
-          if (!window.SpeechSynthesisUtterance || !window.speechSynthesis) return
-          const message = new SpeechSynthesisUtterance('Use the photo control to take a picture or pick one from this device. Then choose Save changes.')
-          // This guidance is currently authored in English.
-          message.lang = languageTags.English
-          window.speechSynthesis?.cancel()
-          window.speechSynthesis?.speak(message)
-        }}>🔊 Hear photo instructions</button>
         <label>Photo (optional)<input type="file" name="photo" accept={imageTypes.join(',')} aria-describedby="family-photo-help" /></label>
-        <label>📷 Take a photo<input type="file" name="camera" accept={imageTypes.join(',')} capture="environment" /></label>
         <p id="family-photo-help">JPEG, PNG, or WebP up to 5 MB. {connected ? 'Photos are saved to this patient’s records.' : 'Selected images stay in this browser session.'}</p>
         {(currentPhoto || editor.entry?.imageUrl) && <div className="profile-checks"><label><input type="checkbox" name="removePhoto" /> Remove existing image</label></div>}
         {error && <p className="form-error" role="alert">{error}</p>}
