@@ -16,6 +16,8 @@ type Result = {
   replyText: string
   interactionState: string
   outcomes: { tool: string; status: string; message: string; rows?: string[]; changed?: boolean; contacts?: { name: string; phone: string }[] }[]
+  transcript?: string
+  audioIssue?: string
   navigationEvent?: { kind: string; target: string }
   pendingConfirmation?: { id: string; summary: string }
   audio?: AudioData | null
@@ -50,6 +52,8 @@ export function CaregiverAgent({ patients, refresh, expire, signOut }: {
 
 export function PatientAgent({ patient, expire }: { patient: DemoPatient; expire: () => void }) {
   const { language } = usePatientLanguage()
+  const location = useLocation()
+  if (location.pathname === '/patient/companion') return null
   return <div className="container patient-agent" data-contrast={patient.profile?.highContrast || undefined}
     data-text-size={patient.profile?.textSize}>
     <AgentPanel key={patient.id} role="patient" patient={patient} language={language} expire={expire} changeLanguage={saveLanguage} />
@@ -66,6 +70,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
   const [result, setResult] = useState<Result>()
   const [continuous, setContinuous] = useState(false)
   const [guidance, setGuidance] = useState(false)
+  const [microphoneTest, setMicrophoneTest] = useState(false)
   const continuousRef = useRef(false)
   const resumeTimer = useRef<number | undefined>(undefined)
   const arrival = useRef<{ audio?: AudioData | null; status: Status } | undefined>(undefined)
@@ -88,18 +93,18 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
 
   useEffect(() => {
     const controller = new AbortController()
-    request<NonNullable<typeof config>>(path, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
+    request<NonNullable<typeof config>>(path + '?' + new URLSearchParams({ language }), undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
       .then(data => { if (!controller.signal.aborted) setConfig(data) })
       .catch(error => {
         if (controller.signal.aborted) return
         if (error instanceof RequestError && error.status === 401) expire()
-        else setConfig({ available: false, voice: false, issue: 'The agent is unavailable. You can use the manual controls.' })
+        else setConfig({ available: false, voice: false, issue: 'The agent is temporarily unavailable.' })
       })
     return () => {
       controller.abort()
       clearLocal()
     }
-  }, [path])
+  }, [path, language])
 
   useEffect(() => {
     function track(event: Event) {
@@ -114,6 +119,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
   useEffect(() => {
     const keepListening = continuousRef.current && !location.state?.agentLaunch
     clearLocal()
+    setMicrophoneTest(false)
     continuousRef.current = keepListening
     setContinuous(keepListening)
     const currentPath = location.pathname + location.search
@@ -136,8 +142,8 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       if (continuousRef.current) resumeTimer.current = window.setTimeout(() => void listen(true), 650)
     }
     if (audio) void playback.play(audio, () => setStatus('Speaking'), resume, () => {
-      setStatus(next)
       setAudioNotice('Audio could not play. The reply is shown below.')
+      resume()
     })
     else resume()
   }
@@ -171,6 +177,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
 
   function stop() {
     clearLocal()
+    setMicrophoneTest(false)
     setContinuous(false)
     setInput('')
     setResult(undefined)
@@ -187,6 +194,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       const data = await action(AbortSignal.any([controller.signal, AbortSignal.timeout(29000)]))
       if (controller.signal.aborted) return
       setResult(data)
+      if (data.audioIssue) setAudioNotice(data.audioIssue)
       const next = statusLabels[data.interactionState] ?? 'Ready'
       setStatus(next)
       if (data.outcomes.some(outcome => outcome.changed)) refresh?.(patient.id)
@@ -220,15 +228,16 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       const destination = agentDestination(role, event, patient.id)
       if (destination) {
         open(destination, data, next, event?.kind === 'activity' || event?.kind === 'story')
-      } else if (data.audio) playResponse(data.audio, next)
+      } else if (data.audio || data.audioIssue || continuousRef.current) playResponse(data.audio, next)
     } catch (failure) {
       if (controller.signal.aborted) return
       if (failure instanceof RequestError && failure.status === 401) expire()
       setContinuous(false)
       continuousRef.current = false
       setStatus('Error')
+      const safeServerIssue = failure instanceof RequestError && [429, 503].includes(failure.status)
       setResult({
-        replyText: label(confirming
+        replyText: label(safeServerIssue && failure instanceof RequestError ? failure.message : confirming
           ? 'The result could not be confirmed. Check the saved records before retrying.'
           : 'The request could not be completed. Check the saved records or try typing.'),
         interactionState: 'error', outcomes: [],
@@ -294,21 +303,143 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
     }
   }
 
-  if (patientRole && !config?.available) return null
+  async function testMicrophone() {
+    if (operation.current) return
+    const controller = new AbortController()
+    operation.current = controller
+    setMicrophoneTest(true)
+    setAudioNotice(label('Say a short phrase. Nothing is sent to the server.'))
+    setStatus('Listening')
+    try {
+      const recording = await startRecording(controller.signal, () => {})
+      if (controller.signal.aborted) return
+      recorder.current = recording
+      await new Promise<void>(resolve => {
+        const done = () => {
+          window.clearTimeout(timer)
+          controller.signal.removeEventListener('abort', done)
+          resolve()
+        }
+        const timer = window.setTimeout(done, 2000)
+        controller.signal.addEventListener('abort', done, { once: true })
+      })
+      if (controller.signal.aborted) return
+      recorder.current = null
+      const clip = recording.finish()
+      if (!clip) throw new Error('Empty microphone capture.')
+      const samples = new DataView(await clip.arrayBuffer())
+      let energy = 0
+      const count = (samples.byteLength - 44) / 2
+      for (let offset = 44; offset < samples.byteLength; offset += 2) {
+        const sample = samples.getInt16(offset, true) / 32768
+        energy += sample * sample
+      }
+      if (Math.sqrt(energy / count) < 0.002) {
+        setAudioNotice(label('No sound was detected. Check microphone permission and try again.'))
+      } else {
+        setAudioNotice(label('Microphone captured sound. The test recording was discarded.'))
+      }
+      setStatus('Ready')
+    } catch {
+      if (!controller.signal.aborted) {
+        setAudioNotice(label('Microphone test failed. Check permission and try again.'))
+        setStatus('Ready')
+      }
+    } finally {
+      if (operation.current === controller) {
+        setMicrophoneTest(false)
+        operation.current = null
+      }
+    }
+  }
+
+  async function testSpeaker() {
+    if (operation.current || !config?.voice) return
+    const controller = new AbortController()
+    operation.current = controller
+    setAudioNotice('')
+    setStatus('Thinking')
+    try {
+      const { audio } = await request<{ audio: AudioData }>(path + '/speaker-test', {
+        method: 'POST', body: { language },
+      }, controller.signal)
+      if (controller.signal.aborted) return
+      await playback.play(audio, () => setStatus('Speaking'), () => {
+        setStatus('Ready')
+        setAudioNotice(label('Test voice playback completed. Check that you can hear it.'))
+      }, () => {
+        setStatus('Error')
+        setAudioNotice(label('Voice playback failed. Check your speakers or server speech configuration.'))
+      })
+    } catch (failure) {
+      if (controller.signal.aborted) return
+      setStatus('Error')
+      const safeServerIssue = failure instanceof RequestError && [429, 503].includes(failure.status)
+      setAudioNotice(label(safeServerIssue && failure instanceof RequestError
+        ? failure.message : 'Voice playback failed. Check your speakers or server speech configuration.'))
+    } finally {
+      if (operation.current === controller) operation.current = null
+    }
+  }
+
+  async function startConversation() {
+    if (operation.current || !config?.voice) return
+    const controller = new AbortController()
+    operation.current = controller
+    continuousRef.current = true
+    setContinuous(true)
+    setAudioNotice('')
+    setStatus('Listening')
+    try {
+      const permissionCheck = await startRecording(controller.signal, () => {})
+      if (controller.signal.aborted) return
+      permissionCheck.finish()
+      setStatus('Thinking')
+      const { audio } = await request<{ audio: AudioData }>(path + '/speaker-test', {
+        method: 'POST', body: { language },
+      }, controller.signal)
+      if (controller.signal.aborted) return
+      await playback.play(audio, () => setStatus('Speaking'), () => {
+        if (operation.current !== controller) return
+        operation.current = null
+        setStatus('Ready')
+        if (continuousRef.current) resumeTimer.current = window.setTimeout(() => void listen(true), 350)
+      }, () => {
+        if (operation.current !== controller) return
+        operation.current = null
+        continuousRef.current = false
+        setContinuous(false)
+        setStatus('Error')
+        setAudioNotice(label('Voice playback failed. Check your speakers or server speech configuration.'))
+      })
+    } catch (failure) {
+      if (controller.signal.aborted) return
+      operation.current = null
+      continuousRef.current = false
+      setContinuous(false)
+      setStatus('Error')
+      const safeServerIssue = failure instanceof RequestError && [429, 503].includes(failure.status)
+      setAudioNotice(label(safeServerIssue && failure instanceof RequestError
+        ? failure.message : failure instanceof DOMException
+          ? 'Microphone test failed. Check permission and try again.'
+          : 'Voice playback failed. Check your speakers or server speech configuration.'))
+    }
+  }
+
   return <Card className="agent-panel">
     <h2>{label(patientRole ? 'Ask SmaranSaathi' : 'Caregiver agent')}</h2>
-    {!config ? <p role="status">{label('Checking agent availability…')}</p> : !config.available ? <p>{label('The agent is temporarily unavailable.')}</p> : <>
+    {!config ? <p role="status">{label('Checking agent availability…')}</p> : !config.available ? <p role="alert">{label(config.issue || 'The agent is temporarily unavailable.')}</p> : <>
       <div className="agent-settings">{children}</div>
-      <p role="status" aria-live="polite">{label(status)}{audioNotice ? ` · ${label(audioNotice)}` : ''}</p>
       <div className="action-row">
-        {config.voice && (status === 'Listening'
+        {config.voice && <button type="button" className="button button-secondary" onClick={() => void testSpeaker()} disabled={active}>{label('Test speaker')}</button>}
+        {config.voice && !microphoneTest && (status === 'Listening'
           ? <button type="button" className="button" data-voice-finish onClick={finishRecording}>{label('Stop and send')}</button>
           : <button type="button" className="button" data-voice-start onClick={() => void listen()} disabled={status === 'Thinking' || status === 'Acting'}>{status === 'Speaking' ? label('Interrupt and speak') : `🎙 ${label('Tap to talk')}`}</button>)}
         <button type="button" className="button button-secondary" onClick={stop}>{offHome ? label('Stop and go to Patient home') : label('Stop')}</button>
         {config.voice && <button type="button" className="button button-secondary" aria-pressed={continuous}
           disabled={active && !continuous} onClick={() => {
             if (continuous) { clearLocal(); setContinuous(false); setStatus('Ready') }
-            else { continuousRef.current = true; setContinuous(true); void listen(true) }
+            else void startConversation()
           }}>{label(continuous ? 'Pause conversation' : 'Start conversation')}</button>}
         {config.voice && <button type="button" className="button button-secondary" aria-pressed={guidance} disabled={active}
           onClick={() => {
@@ -317,7 +448,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
             else window.speechSynthesis?.cancel()
           }}>🔊 {label('Hear guidance')}</button>}
       </div>
-      {!config.voice && <p>{label('Microphone input is not configured. You can still type a request.')}</p>}
+      {!config.voice && <p>{label('Set SARVAM_API_KEY in the server environment and restart the API.')}</p>}
       {!patientRole && <div className="action-row">
         <button type="button" className="button button-secondary" onClick={() => send(undefined, label("Get today's patient update"), true)}
           disabled={active}>{label("Get today's patient update")}</button>
@@ -329,6 +460,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
         <button type="submit" className="button button-secondary" disabled={active || !input.trim() || !!result?.pendingConfirmation}>{label('Send')}</button>
       </form>
       {result && <div aria-live="polite" className="agent-results">
+        {result.transcript && <p><strong>{label('You said:')}</strong> {result.transcript}</p>}
         <p>{result.replyText}</p>
         {(result.outcomes.length > 1 || result.outcomes.some(outcome => outcome.rows?.length || outcome.contacts?.length)) && <ul>{result.outcomes.map((outcome, index) => <li key={index}>
           {(result.outcomes.length > 1 || outcome.message !== result.replyText) && <strong>{outcome.message}</strong>}
@@ -342,5 +474,10 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
         <button type="button" className="button button-secondary" onClick={stop} disabled={active}>{label('Cancel action')}</button>
       </div>}
     </>}
+    <p role="status" aria-live="polite">{label(status)}{audioNotice ? ` · ${label(audioNotice)}` : ''}</p>
+    <div className="action-row">
+      <button type="button" className="button button-secondary" onClick={() => void testMicrophone()} disabled={active || microphoneTest}>{label('Test microphone')}</button>
+    </div>
+    <p>{label('Say a short phrase. Nothing is sent to the server.')}</p>
   </Card>
 }

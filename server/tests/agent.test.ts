@@ -2,13 +2,16 @@ import { interfaceKeys, interfaceLocales, interfaceText } from '../ui-messages.t
 import { localClockLabel } from '../locale-format.ts'
 import { photoColumns } from '../photo-content.ts'
 import { agentDestination } from '../../src/agent-navigation.ts'
+import { once } from 'node:events'
+import express from 'express'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { GoogleGenAI } from '@google/genai'
 import { ApiError } from '../api-validation.ts'
-import { runAgentTurn } from '../agent-api.ts'
+import { createAgentRouter, runAgentTurn } from '../agent-api.ts'
 import { agentConfig, geminiProvider, sarvamProvider, type AgentCall, type AgentProvider } from '../agent-provider.ts'
 import type { AgentContext, AgentContextState } from '../agent-tools.ts'
+import { apiErrors } from '../api.ts'
 
 const signal = new AbortController().signal
 const context: AgentContext = { role: 'caregiver', patientId: 'patient-id', userId: 'staff-id', language: 'English', now: new Date() }
@@ -35,18 +38,20 @@ test('configured Gemini uses native function calls and preserves the model respo
   assert.equal(requests[1].config.toolConfig.functionCallingConfig.mode, 'NONE')
 })
 
-test('missing key, invalid configuration, provider errors and quota responses avoid secrets', async () => {
+test('missing keys, rejected provider credentials, quota responses and provider errors avoid secrets', async () => {
   const options = { prompt: '', utterance: '', tools: [], signal }
   const missing = agentConfig({ AGENT_SYNTHETIC_DEMO: 'true' })
   assert.match(missing.issue, /SARVAM_API_KEY/)
   assert.match(agentConfig({ AGENT_SYNTHETIC_DEMO: 'true', AGENT_PROVIDER: 'invalid' }).issue, /AGENT_PROVIDER/)
   await assert.rejects(geminiProvider(missing).begin(options), { status: 503 })
-  for (const status of [429, 503]) {
+  for (const status of [401, 403, 429, 503]) {
     const provider = geminiProvider({ issue: '', key: 'fixture-secret', model: 'gemini-test' }, () => ({
       models: { async generateContent() { throw Object.assign(new Error('fixture-secret'), { status }) } },
     }) as unknown as GoogleGenAI)
     await assert.rejects(provider.begin(options), error => error instanceof ApiError &&
-      error.status === (status === 429 ? 429 : 502) && !error.message.includes('fixture-secret'))
+      error.status === ([401, 403].includes(status) ? 503 : status === 429 ? 429 : 502) &&
+      !error.message.includes('fixture-secret') &&
+      (status !== 401 && status !== 403 || /rejected its server key/i.test(error.message)))
   }
 })
 
@@ -87,7 +92,7 @@ test('Sarvam conversational provider uses native tool calls and bounded conversa
   ])
 })
 
-test('Sarvam provider maps quota and malformed tool responses to safe errors', async () => {
+test('Sarvam provider maps rejected credentials, quota and malformed tool responses to safe errors', async () => {
   const config = agentConfig({
     AGENT_SYNTHETIC_DEMO: 'true', AGENT_PROVIDER: 'sarvam', SARVAM_API_KEY: 'server-fixture-key',
   })
@@ -95,11 +100,74 @@ test('Sarvam provider maps quota and malformed tool responses to safe errors', a
   const busy = sarvamProvider(config, async () => new Response('private provider error', { status: 429 }))
   await assert.rejects(busy.begin(input), error => error instanceof ApiError &&
     error.status === 429 && !error.message.includes('private provider error'))
+  for (const status of [401, 403]) {
+    const rejected = sarvamProvider(config, async () => new Response('private provider error', { status }))
+    await assert.rejects(rejected.begin(input), error => error instanceof ApiError &&
+      error.status === 503 && /rejected its server key/i.test(error.message) && !error.message.includes('private provider error'))
+  }
   const malformed = sarvamProvider(config, async () => Response.json({
     choices: [{ message: { tool_calls: [{ id: 'call', type: 'function', function: { name: 'read_schedule', arguments: '{' } }] } }],
   }))
   await assert.rejects(malformed.begin({ ...input, tools: [{ name: 'read_schedule', description: 'Read schedule', parametersJsonSchema: { type: 'object' } }] }),
     error => error instanceof ApiError && error.status === 502 && /invalid action/i.test(error.message))
+})
+
+test('speaker test requires a server key and returns generated audio without using the agent model', async t => {
+  const realFetch = globalThis.fetch
+  const environment = ['AGENT_SYNTHETIC_DEMO', 'AGENT_PROVIDER', 'GEMINI_API_KEY', 'SARVAM_API_KEY'] as const
+  const previous = Object.fromEntries(environment.map(key => [key, process.env[key]]))
+  t.after(() => {
+    for (const key of environment) {
+      const value = previous[key]
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.AGENT_SYNTHETIC_DEMO = 'true'
+  process.env.AGENT_PROVIDER = 'gemini'
+  process.env.GEMINI_API_KEY = 'fixture-ai-key'
+  process.env.SARVAM_API_KEY = 'fixture-speech-key'
+
+  const wav = Buffer.alloc(46)
+  wav.write('RIFF', 0)
+  wav.write('WAVE', 8)
+  const app = express()
+  app.use(express.json(), (_req, res, next) => {
+    res.locals.user = { id: 'fixture-staff' }
+    res.locals.patientId = '20000000-0000-4000-8000-000000000001'
+    next()
+  })
+  app.use('/agent', createAgentRouter('caregiver'))
+  app.use(apiErrors)
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const url = `http://127.0.0.1:${address.port}/agent/speaker-test`
+  t.after(async () => {
+    server.close()
+    await once(server, 'close')
+  })
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(input, 'https://api.sarvam.ai/text-to-speech')
+    assert.equal(new Headers(init?.headers).get('api-subscription-key'), 'fixture-speech-key')
+    const body = JSON.parse(String(init?.body))
+    assert.equal(body.language_code, 'ta-IN')
+    assert.equal(body.text, 'நான் கேட்கிறேன். இப்போது பேசலாம். நிறுத்தச் சொல்லி இடைநிறுத்தலாம்.')
+    return Response.json({ audios: [wav.toString('base64')] })
+  })
+  const request = () => realFetch(url, {
+    method: 'POST', body: JSON.stringify({ language: 'Tamil' }),
+    headers: { 'Content-Type': 'application/json' },
+  })
+  const result = await (await request()).json()
+  assert.equal(result.data.audio.mimeType, 'audio/wav')
+  assert.equal(result.data.audio.base64, wav.toString('base64'))
+
+  delete process.env.SARVAM_API_KEY
+  const missing = await request()
+  assert.equal(missing.status, 503)
+  assert.match((await missing.json()).error.message, /SARVAM_API_KEY/)
 })
 
 function planner(calls: AgentCall[] = [], reply = '', results?: unknown[]): AgentProvider {

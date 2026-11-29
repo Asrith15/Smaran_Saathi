@@ -53,22 +53,36 @@ export function checkClip(value: unknown): Buffer {
   return value
 }
 
-const upstreamError = () => new ApiError(502, 'Voice service is temporarily unavailable.')
+function upstreamError(status?: number) {
+  if (status === 401 || status === 403) {
+    return new ApiError(503, 'The configured speech key was rejected. Ask an administrator to check SARVAM_API_KEY.')
+  }
+  if (status === 429) {
+    return new ApiError(503, 'The speech provider quota was reached. Ask an administrator to check provider billing.')
+  }
+  return new ApiError(502, 'Voice service is temporarily unavailable.')
+}
 
 async function provider(path: string, key: string, body: FormData | Record<string, unknown>, signal: AbortSignal) {
   const multipart = body instanceof FormData
+  let response: Response
   try {
-    const response = await fetch(`https://api.sarvam.ai${path}`, {
+    response = await fetch(`https://api.sarvam.ai${path}`, {
       method: 'POST', redirect: 'error',
       headers: { 'api-subscription-key': key, ...(multipart ? {} : { 'Content-Type': 'application/json' }) },
       body: multipart ? body : JSON.stringify(body),
       signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
     })
-    if (!response.ok || !response.body) {
-      await response.body?.cancel()
-      throw upstreamError()
-    }
-
+  } catch {
+    if (signal.aborted) throw signal.reason
+    throw upstreamError()
+  }
+  if (!response.ok || !response.body) {
+    const status = response.status
+    await response.body?.cancel().catch(() => {})
+    throw upstreamError(status)
+  }
+  try {
     const reader = response.body.getReader()
     let count = 0
     const chunks: Uint8Array[] = []
@@ -84,6 +98,7 @@ async function provider(path: string, key: string, body: FormData | Record<strin
     }
     return JSON.parse(Buffer.concat(chunks, count).toString('utf8'))
   } catch {
+    if (signal.aborted) throw signal.reason
     // Never surface provider bodies, headers, audio, or transcripts in logs or errors.
     throw upstreamError()
   }

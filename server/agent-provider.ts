@@ -66,10 +66,15 @@ export function geminiProvider(
           }
         } catch (error) {
           if (signal.aborted) throw signal.reason
+          if (error instanceof ApiError) throw error
           const status = (error as { status?: number } | null)?.status
-          throw new ApiError(status === 429 ? 429 : 502, status === 429
-            ? 'The AI service is busy or has reached its quota. Try again later.'
-            : 'The AI service could not respond. You can retry or use the manual controls.')
+          if (status === 401 || status === 403) {
+            throw new ApiError(503, 'The configured AI provider rejected its server key. Ask an administrator to check provider settings.')
+          }
+          if (status === 429) {
+            throw new ApiError(429, 'The AI provider quota was reached. Ask an administrator to check provider billing.')
+          }
+          throw new ApiError(502, 'The AI service could not respond. You can retry or use the manual controls.')
         }
       }
       return generate(true)
@@ -113,10 +118,15 @@ export function sarvamProvider(config = agentConfig(), fetcher: typeof fetch = f
             redirect: 'error',
           })
           if (!response.ok) {
+            const status = response.status
             await response.body?.cancel()
-            throw new ApiError(response.status === 429 ? 429 : 502, response.status === 429
-              ? 'The AI service is busy or has reached its quota. Try again later.'
-              : 'The AI service could not respond. You can retry or use the manual controls.')
+            if (status === 401 || status === 403) {
+              throw new ApiError(503, 'The configured AI provider rejected its server key. Ask an administrator to check provider settings.')
+            }
+            if (status === 429) {
+              throw new ApiError(429, 'The AI provider quota was reached. Ask an administrator to check provider billing.')
+            }
+            throw new ApiError(502, 'The AI service could not respond. You can retry or use the manual controls.')
           }
           const result = await response.json() as {
             choices?: { message?: { content?: unknown; tool_calls?: SarvamMessage['tool_calls'] } }[]
