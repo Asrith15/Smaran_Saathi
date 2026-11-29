@@ -2,11 +2,11 @@ import { languageChoices, saveLanguage } from './spoken-guidance'
 import { useLanguage } from './i18n'
 import type { ReactNode } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
-import { Badge, Brand, Card } from './ui'
+import { Brand, Card } from './ui'
 
 type Section = { path: string; title: string }
 
-export function Workspace({ role, sections, connected, pending, error, blocked, onRetry, reloadRequired, onSignOut, signingOut, agent }: {
+export function Workspace({ role, sections, pending, error, blocked, onRetry, reloadRequired, onSignOut, signingOut, agent }: {
   role: 'admin' | 'caregiver'; sections: Section[]; connected?: boolean; pending?: boolean
   agent?: ReactNode; reloadRequired?: boolean; error?: string; blocked?: 'loading' | 'error'; onRetry?: () => void; onSignOut?: () => void; signingOut?: boolean
 }) {
@@ -35,11 +35,6 @@ export function Workspace({ role, sections, connected, pending, error, blocked, 
     </aside>
     <main className="workspace-main">
       <div className="workspace-content">
-        <div className="demo-notice">
-          <Badge tone={role === 'admin' ? 'lavender' : 'sand'}>{connected ? 'Local database' : 'Demo mode'}</Badge>
-          <p>{connected ? (role === 'admin' ? 'Account and assignment changes are saved.' : 'Changes and activity history persist in PostgreSQL.')
-            : blocked ? 'Connecting to the local API.' : 'Sample data. Changes reset when you reload.'}</p>
-        </div>
         {error && <p role="alert">{tr(error)}</p>}
         {reloadRequired && <button className="button button-secondary" type="button" onClick={() => window.location.reload()}>Reload records</button>}
         {pending && <p role="status">{tr("Saving changes\u2026")}</p>}

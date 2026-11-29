@@ -188,6 +188,12 @@ test('shared interface keys are complete and unique for every authored locale', 
     assert(values.every(value => value.trim().length > 0), language)
     assert.notEqual(interfaceText(language, 'Language changed.'), 'Language changed.', language)
     assert.notEqual(localClockLabel('09:30', language), '09:30', language)
+    for (const key of [
+      "Get today's patient update", 'The agent is temporarily unavailable.', 'Completed activities',
+      'Routines marked complete', 'Routines not marked complete', 'Upcoming routines', 'Routine progress', 'Mark as done',
+    ]) {
+      assert.notEqual(interfaceText(language, key), key, `${language}: ${key}`)
+    }
   }
   assert.equal(interfaceText('Tamil', 'Kavitha'), 'Kavitha')
 })

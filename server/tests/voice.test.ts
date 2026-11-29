@@ -115,7 +115,10 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   let scheduledState: 'open' | 'later' | 'done' = 'open'
   let scheduledVoice = true
   let scheduledExists = true
+  let routineExists = true
+  let routineState: 'open' | 'done' = 'open'
   const reminderId = '50000000-0000-4000-8000-000000000001'
+  const routineId = '70000000-0000-4000-8000-000000000001'
   const date = scheduleClock('Asia/Kolkata').date
   let photo = false
   let allowFamily = true
@@ -129,6 +132,16 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
     if (activeSchedule) {
       assert.equal(params[0], 'fixture-patient')
       assert.equal(params[1], date)
+      if (_sql.includes('INSERT INTO routine_occurrences')) {
+        assert.equal(params[3], routineId)
+        if (!routineExists) return { rows: [] }
+        routineState = 'done'
+        return { rows: [{ state: routineState }] }
+      }
+      if (_sql.includes('LEFT JOIN routine_occurrences')) {
+        return { rows: routineExists ? [{ id: routineId, title: 'Morning walk', description: 'Take a walk.',
+          time: '00:00', state: routineState }] : [] }
+      }
       if (_sql.includes('FROM routines')) {
         return { rows: params[3] ? [{ title: 'Walk', time: '20:00' }] : [{ title: 'Breakfast', time: '09:00' }, { title: 'Walk', time: '20:00' }] }
       }
@@ -368,6 +381,18 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   assert.equal((await readSchedule('reminder')).status, 404)
   const listed = (await (await realFetch(url.replace('/voice', '/schedule/reminders'))).json()).data
   assert.equal(listed.items[0].state, 'done')
+  const routinesUrl = url.replace('/voice', '/schedule/routines')
+  const routineStateUrl = url.replace('/voice', '/schedule/routine-state')
+  const routines = (await (await realFetch(routinesUrl)).json()).data
+  assert.equal(routines.items[0].state, 'open')
+  assert.equal((await realFetch(routineStateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ routineId, date }) })).status, 200)
+  assert.equal((await (await realFetch(routinesUrl)).json()).data.items[0].state, 'done')
+  assert.equal((await realFetch(routineStateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ routineId, date: '2000-01-01' }) })).status, 409)
+  routineExists = false
+  assert.equal((await realFetch(routineStateUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ routineId, date }) })).status, 404)
 
 })
 
@@ -406,6 +431,7 @@ test('patient routes reject other roles and unassigned caregivers before reading
     ['GET', ''], ['PUT', ''], ['GET', '/family'], ['POST', '/photos'], ['GET', '/routines'],
     ['GET', '/reminders'], ['GET', '/stories'], ['PUT', '/activity-preferences'],
     ['PUT', '/story-preferences'], ['GET', '/schedule/reminders'], ['POST', '/schedule/reminder-state'],
+    ['GET', '/schedule/routines'], ['POST', '/schedule/routine-state'],
     ['GET', '/voice'], ...['turn', 'replay', 'activity-prompt', 'story-narration', 'family-details', 'schedule-readout']
       .map(action => ['POST', `/voice/${action}`]),
   ]

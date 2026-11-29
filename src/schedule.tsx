@@ -1,5 +1,5 @@
 import { useLanguage } from './i18n'
-import { ConnectedSchedule } from './live-schedule'
+import { ConnectedRoutines, ConnectedSchedule } from './live-schedule'
 import { usePatientLanguage } from './patient-language'
 import { VoicePreview } from './patient-voice'
 import { useState, type FormEvent } from 'react'
@@ -238,7 +238,7 @@ export function PatientToday({ schedule, timeZone, patientId, gentle = false }: 
       <h2>{t('My schedule')}</h2>
       {currentRoutine && <p><strong>{t('Current activity')}</strong> · {currentRoutine.title} · {formatTime(currentRoutine.time)}</p>}
       {nextRoutine && <p><strong>{t('Next activity')}</strong> · {nextRoutine.title} · {formatTime(nextRoutine.time)}</p>}
-      {!currentRoutine && !nextRoutine && <p>There are no activities planned for today.</p>}
+      {!currentRoutine && !nextRoutine && <p>{t('No routines are scheduled today.')}</p>}
       {!patientId && <VoicePreview label="Hear my schedule" text={routinePreview} />}
     </Card>
     {patientId ? <ConnectedSchedule key={patientId} patientId={patientId} gentle={gentle} /> : <Card className="panel reminder-panel">
@@ -261,14 +261,14 @@ export function PatientToday({ schedule, timeZone, patientId, gentle = false }: 
       <p role="status" className="reminder-feedback">{feedback && <span>{feedback}</span>}</p>
     </Card>}
     <section aria-labelledby="today-schedule">
-      <h2 id="today-schedule">{t('All activities')}</h2>
-      {routines.length ? <ul className="today-grid">
+      <h2 id="today-schedule">{t('Routine progress')}</h2>
+      {patientId ? <ConnectedRoutines patientId={patientId} /> : routines.length ? <ul className="today-grid">
         {routines.map(entry => <li key={entry.id} className="card today-card">
           <time dateTime={entry.time}>{formatTime(entry.time)}</time>
           <h3>{entry.title}</h3>
           {entry.description && <p>{entry.description}</p>}
         </li>)}
-      </ul> : <Card><p>There are no activities planned for today.</p></Card>}
+      </ul> : <Card><p>{t('No routines are scheduled today.')}</p></Card>}
     </section>
     <ButtonLink to="/patient" secondary>{t('Back to Patient Demo')}</ButtonLink>
   </main>

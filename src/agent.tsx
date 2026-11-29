@@ -36,7 +36,7 @@ export function CaregiverAgent({ patients, refresh, expire, signOut }: {
   const { language, t } = useLanguage()
   if (!patient) return null
   return <AgentPanel key={patient.id} role="caregiver" patient={patient} language={language} refresh={refresh} expire={expire} signOut={signOut} changeLanguage={saveLanguage}>
-    {patients.length > 1 && <label>Patient
+    {patients.length > 1 && <label>{t('Patient')}
       <select value={patient.id} onChange={event => {
         const next = event.target.value
         setSelected(next)
@@ -45,12 +45,6 @@ export function CaregiverAgent({ patients, refresh, expire, signOut }: {
         {patients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     </label>}
-    <label>Voice language
-      <select value={language} onChange={event => {
-        const next = languages.find(value => value === event.target.value)
-        if (next) saveLanguage(next)
-      }}>{languages.map(value => <option key={value}>{value}</option>)}</select>
-    </label>
   </AgentPanel>
 }
 
@@ -234,9 +228,9 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       continuousRef.current = false
       setStatus('Error')
       setResult({
-        replyText: failure instanceof RequestError && failure.message !== 'Voice request failed.' ? label(failure.message)
-          : confirming ? 'The result could not be confirmed. Check the saved records before retrying.'
-            : 'The request could not be completed. Check the saved records or try typing.',
+        replyText: label(confirming
+          ? 'The result could not be confirmed. Check the saved records before retrying.'
+          : 'The request could not be completed. Check the saved records or try typing.'),
         interactionState: 'error', outcomes: [],
       })
     } finally {
@@ -244,13 +238,13 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
     }
   }
 
-  function send(confirmation?: string) {
-    if (active || operation.current || (!confirmation && !input.trim())) return
+  function send(confirmation?: string, utterance = input, speak = false) {
+    if (active || operation.current || (!confirmation && !utterance.trim())) return
     const controller = new AbortController()
     operation.current = controller
     setAudioNotice('')
     setStatus(confirmation ? 'Acting' : 'Thinking')
-    const body = confirmation ? { id: confirmation } : { utterance: input, language, selectedPhoto }
+    const body = confirmation ? { id: confirmation } : { utterance, language, selectedPhoto, ...(speak ? { speak: true } : {}) }
     setInput('')
     void submit(signal => request<Result>(path + (confirmation ? '/confirm' : '/turn'), { method: 'POST', body }, signal), controller, !!confirmation)
   }
@@ -303,15 +297,14 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
   if (patientRole && !config?.available) return null
   return <Card className="agent-panel">
     <h2>{label(patientRole ? 'Ask SmaranSaathi' : 'Caregiver agent')}</h2>
-    {!config ? <p role="status">Checking agent availability…</p> : !config.available ? <p>{config.issue}</p> : <>
-      <p>Fictional demo data only.</p>
+    {!config ? <p role="status">{label('Checking agent availability…')}</p> : !config.available ? <p>{label('The agent is temporarily unavailable.')}</p> : <>
       <div className="agent-settings">{children}</div>
-      <p role="status" aria-live="polite">{label(status)}{audioNotice ? ` · ${audioNotice}` : ''}</p>
+      <p role="status" aria-live="polite">{label(status)}{audioNotice ? ` · ${label(audioNotice)}` : ''}</p>
       <div className="action-row">
         {config.voice && (status === 'Listening'
           ? <button type="button" className="button" data-voice-finish onClick={finishRecording}>{label('Stop and send')}</button>
-          : <button type="button" className="button" data-voice-start onClick={() => void listen()} disabled={status === 'Thinking' || status === 'Acting'}>{status === 'Speaking' ? 'Interrupt and speak' : `🎙 ${label('Tap to talk')}`}</button>)}
-        <button type="button" className="button button-secondary" onClick={stop}>{offHome ? 'Stop and go to Patient home' : label('Stop')}</button>
+          : <button type="button" className="button" data-voice-start onClick={() => void listen()} disabled={status === 'Thinking' || status === 'Acting'}>{status === 'Speaking' ? label('Interrupt and speak') : `🎙 ${label('Tap to talk')}`}</button>)}
+        <button type="button" className="button button-secondary" onClick={stop}>{offHome ? label('Stop and go to Patient home') : label('Stop')}</button>
         {config.voice && <button type="button" className="button button-secondary" aria-pressed={continuous}
           disabled={active && !continuous} onClick={() => {
             if (continuous) { clearLocal(); setContinuous(false); setStatus('Ready') }
@@ -324,12 +317,16 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
             else window.speechSynthesis?.cancel()
           }}>🔊 {label('Hear guidance')}</button>}
       </div>
-      {!config.voice && <p>Microphone input needs a configured Sarvam key. You can type below.</p>}
+      {!config.voice && <p>{label('Microphone input is not configured. You can still type a request.')}</p>}
+      {!patientRole && <div className="action-row">
+        <button type="button" className="button button-secondary" onClick={() => send(undefined, label("Get today's patient update"), true)}
+          disabled={active}>{label("Get today's patient update")}</button>
+      </div>}
       <form className="agent-input" onSubmit={event => { event.preventDefault(); send() }}>
-        <label>{patientRole ? 'Type your request' : 'Type a request for the agent'}
+        <label>{label(patientRole ? 'Type your request' : 'Type a request for the agent')}
           <input value={input} onChange={event => setInput(event.target.value)} maxLength={1500} autoComplete="off" disabled={!!result?.pendingConfirmation} />
         </label>
-        <button type="submit" className="button button-secondary" disabled={active || !input.trim() || !!result?.pendingConfirmation}>Send</button>
+        <button type="submit" className="button button-secondary" disabled={active || !input.trim() || !!result?.pendingConfirmation}>{label('Send')}</button>
       </form>
       {result && <div aria-live="polite" className="agent-results">
         <p>{result.replyText}</p>
