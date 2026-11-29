@@ -85,7 +85,11 @@ export function usePatientLanguage() {
   return { language, t: (text: string) => language === 'Tamil' ? tamil[text] ?? text : text }
 }
 
-export function PatientLayout({ availability, onRetry }: { availability?: 'loading' | 'error'; onRetry?: () => void }) {
+export function PatientLayout({ availability, onRetry, reducedMotion }: {
+  availability?: 'loading' | 'error'
+  onRetry?: () => void
+  reducedMotion?: boolean
+}) {
   const [language, setLanguage] = useState<Language | undefined>(() => {
     try {
       const saved = localStorage.getItem(storageKey)
@@ -119,22 +123,24 @@ export function PatientLayout({ availability, onRetry }: { availability?: 'loadi
   </main>
 
   return <PatientLanguage.Provider value={language}>
-    <nav className="container patient-language-bar" aria-label="Patient navigation">
-      {!home && <ButtonLink to="/patient" secondary>{t('Patient home')}</ButtonLink>}
-      <button className="button button-secondary" type="button" onClick={() => setChoosing(true)}>
-        {t('Change language')} · <span lang={choices.find(choice => choice.language === language)?.tag}>{choices.find(choice => choice.language === language)?.native}</span>
-      </button>
-    </nav>
-    {language !== 'English' && <p className="container patient-language-note" lang="en">
-      {language === 'Tamil' ? 'Some demo content is available in English.' : 'Demo controls and untranslated content are shown in English.'}
-    </p>}
-    {availability ? <main className="container patient-family">
-      <Card className="patient-voice-stack">
-        {availability === 'loading' ? <p role="status">Getting things ready…</p>
-          : <><p role="alert">Things are taking a little longer. You can try again when you’re ready.</p>
-            <button className="button" type="button" onClick={onRetry}>Try again</button></>}
-        <ButtonLink to="/" secondary>{t('Back to home')}</ButtonLink>
-      </Card>
-    </main> : <Outlet />}
+    <div className="patient-layout" data-reduced-motion={reducedMotion || undefined}>
+      <nav className="container patient-language-bar" aria-label="Patient navigation">
+        {!home && <ButtonLink to="/patient" secondary>{t('Patient home')}</ButtonLink>}
+        <button className="button button-secondary" type="button" onClick={() => setChoosing(true)}>
+          {t('Change language')} · <span lang={choices.find(choice => choice.language === language)?.tag}>{choices.find(choice => choice.language === language)?.native}</span>
+        </button>
+      </nav>
+      {language !== 'English' && <p className="container patient-language-note" lang="en">
+        {language === 'Tamil' ? 'Some demo content is available in English.' : 'Demo controls and untranslated content are shown in English.'}
+      </p>}
+      {availability ? <main className="container patient-family">
+        <Card className="patient-voice-stack">
+          {availability === 'loading' ? <p role="status">Getting things ready…</p>
+            : <><p role="alert">Things are taking a little longer. You can try again when you’re ready.</p>
+              <button className="button" type="button" onClick={onRetry}>Try again</button></>}
+          <ButtonLink to="/" secondary>{t('Back to home')}</ButtonLink>
+        </Card>
+      </main> : <Outlet />}
+    </div>
   </PatientLanguage.Provider>
 }

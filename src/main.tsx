@@ -194,7 +194,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
         {caregiverSections.filter(section => section.path === 'settings').map(section => <Route key={section.path} path={section.path}
           element={<CaregiverSection key={section.path} section={section} />} />)}
       </Route>
-      <Route path="/patient" element={<PatientLayout availability={isCaregiver ? blocked : undefined} onRetry={api.retry} />}>
+      <Route path="/patient" element={<PatientLayout availability={isCaregiver ? blocked : undefined} onRetry={api.retry} reducedMotion={connectedPatient?.profile?.reducedAnimation} />}>
         <Route index element={<Patient />} />
         <Route path="companion" element={<VoiceCompanion key={connectedPatient?.id ?? 'guest'} patient={demoPatient} connectedPatient={connectedPatient} />} />
         <Route path="activities" element={<PatientActivities catalog={connectedPatient ? data?.catalog : undefined} settings={patientActivities} />} />

@@ -301,8 +301,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .patient-voice-stack { display: grid; gap: .75rem; }
 .story-narration { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.22rem; }
 .story-player [aria-pressed="true"] { background: var(--color-action); color: white; }
+.patient-layout[data-reduced-motion="true"] * { scroll-behavior: auto; transition: none; animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .app:has(.patient-language-bar) *, .patient-language-picker * { scroll-behavior: auto; transition: none; animation: none; }
+  .patient-layout *, .patient-language-picker * { scroll-behavior: auto; transition: none; animation: none; }
 }
 .patient-home-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; width: 100%; }
 .patient-home-options .button { width: 100%; font-size: 1.05rem; }

@@ -9,7 +9,7 @@ import { scheduleClock } from '../schedule-clock.ts'
 import { scheduleIntent } from '../schedule-phrases.ts'
 import { scheduleApi } from '../schedule-voice.ts'
 import { database } from '../database.ts'
-import { apiErrors } from '../api.ts'
+import { api, apiErrors } from '../api.ts'
 import { checkClip, maxClipSize, readReply, voices } from '../sarvam-voice.ts'
 import { voiceApi } from '../voice-api.ts'
 
@@ -369,4 +369,52 @@ test('voice endpoints use safe configuration, provider contracts and text fallba
   const listed = (await (await realFetch(url.replace('/voice', '/schedule/reminders'))).json()).data
   assert.equal(listed.items[0].state, 'done')
 
+})
+
+
+test('patient routes reject other roles and unassigned caregivers before reading patient data', async t => {
+  const app = express()
+  app.use('/api', api)
+  app.use(apiErrors)
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => { server.close() })
+  await once(server, 'listening')
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const base = `http://127.0.0.1:${address.port}`
+  const origin = process.env.AUTH_ORIGIN || base
+  const patientId = '20000000-0000-4000-8000-000000000001'
+  const caregiverId = '10000000-0000-4000-8000-000000000002'
+  let role = 'admin'
+  const query = t.mock.method(database, 'query', async (sql: string, params: unknown[]) => {
+    if (sql.includes('FROM staff_sessions')) return { rows: [{ id: caregiverId, role }] }
+    assert.match(sql, /caregiver_patient_assignments/)
+    assert.deepEqual(params, [patientId, caregiverId])
+    return { rows: [] }
+  })
+  const path = `${base}/api/patients/${patientId}`
+  const cookieName = process.env.NODE_ENV === 'production' || process.env.AUTH_COOKIE_SECURE === 'true'
+    ? '__Host-ss_session' : 'ss_session'
+  const cookie = `${cookieName}=${'a'.repeat(64)}`
+  assert.equal((await fetch(path)).status, 401)
+  assert.equal(query.mock.callCount(), 0)
+  assert.equal((await fetch(path, { headers: { Cookie: cookie } })).status, 403)
+  assert.equal(query.mock.callCount(), 1)
+
+  role = 'caregiver'
+  const routes = [
+    ['GET', ''], ['PUT', ''], ['GET', '/family'], ['POST', '/photos'], ['GET', '/routines'],
+    ['GET', '/reminders'], ['GET', '/stories'], ['PUT', '/activity-preferences'],
+    ['PUT', '/story-preferences'], ['GET', '/schedule/reminders'], ['POST', '/schedule/reminder-state'],
+    ['GET', '/voice'], ...['turn', 'replay', 'activity-prompt', 'story-narration', 'family-details', 'schedule-readout']
+      .map(action => ['POST', `/voice/${action}`]),
+  ]
+  for (const [method, route] of routes) {
+    const before = query.mock.callCount()
+    const response = await fetch(path + route, { method, headers: { Cookie: cookie, Origin: origin } })
+    assert.equal(response.status, 404, `${method} ${route}`)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await response.json(), { error: { message: 'Patient not found.' } })
+    assert.equal(query.mock.callCount() - before, 2)
+  }
 })

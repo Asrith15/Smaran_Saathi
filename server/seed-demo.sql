@@ -26,6 +26,13 @@ INSERT INTO family_members (id, patient_id, name, relationship, preferred_name) 
   ('30000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'Arjun', 'Son', 'Arjun')
 ON CONFLICT (id) DO NOTHING;
 
+INSERT INTO family_photos (id, patient_id, family_member_id, category, caption, details) VALUES (
+  '31000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
+  '30000000-0000-4000-8000-000000000001', 'Everyday Moments', 'Tea in the garden',
+  'In this fictional demo, Kavitha joined Meena Paati for tea in the garden.'
+)
+ON CONFLICT (id) DO NOTHING;
+
 INSERT INTO routines (id, patient_id, scheduled_time, title, category, display_order) VALUES
   ('40000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '07:00', 'Wake up & freshen up', 'Custom', 1),
   ('40000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', '07:30', 'Morning tea', 'Meals', 2),
@@ -42,6 +49,12 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO reminders (id, patient_id, scheduled_time, title, category, description) VALUES
   ('50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '08:30', 'Breakfast', 'Meals', 'Good morning, Meena Paati! It’s time for breakfast.'),
   ('50000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', '11:00', 'A glass of water', 'Hydration', 'Shall we have a glass of water together?')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO reminders (id, patient_id, scheduled_time, title, category, description, voice_enabled) VALUES (
+  '50000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001',
+  '16:00', 'Afternoon tea', 'Meals', 'Would you like to sit down for a cup of tea?', true
+)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO activities (id, name, category, description) VALUES

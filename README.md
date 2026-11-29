@@ -2,6 +2,8 @@
 
 A voice-first companion for older adults. Built with React, TypeScript, Vite, Tailwind CSS, and React Router.
 
+The [demo runbook](docs/demo.md) includes the 4-minute walkthrough, verification results, and remaining limitations.
+
 ## Run locally
 
 Use Node.js 22.12 or later.
@@ -35,6 +37,7 @@ Use Node.js 22.12 or later and Docker with the Compose plugin. Run these command
 ```sh
 npm ci
 cp .env.example .env
+# Set POSTGRES_PASSWORD in .env before continuing.
 docker compose up -d --wait postgres
 npm run server:dev
 ```
@@ -67,7 +70,7 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT u.name AS caregiver, p.preferred_name AS patient FROM caregiver_patient_assignments a JOIN users u ON u.id = a.caregiver_id JOIN patients p ON p.id = a.patient_id;"'
 ```
 
-**Optional local reset.** `docker compose down --volumes` permanently removes the selected Compose project's local PostgreSQL data. Confirm the project and back up anything you need before running that command explicitly. Then start PostgreSQL again and rerun the migration and seed commands. Use ordinary `docker compose down` when you only want to stop services.
+**Optional local reset.** `docker compose down --volumes` permanently removes the selected Compose project's local PostgreSQL data. Confirm the project and back up anything you need before running that command explicitly. Then start PostgreSQL again and rerun the migration and seed commands. Use ordinary `docker compose down` when you only want to stop services. After a full reset, rerun staff bootstrap. To reset the guest language, clear site data or use a fresh browser profile.
 
 
 ## Local staff sign-in and patient demo
