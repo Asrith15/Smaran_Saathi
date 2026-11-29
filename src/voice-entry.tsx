@@ -1,19 +1,20 @@
+import { useLanguage } from './i18n'
 import { voiceLabel } from './voice-labels'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { request, type StaffSession } from './api-data'
 import { languages } from './demo'
-import { languageChoices } from './patient-language'
-import { savedLanguage, saveLanguage, speakGuidance, type AppLanguage } from './spoken-guidance'
+import { languageChoices } from './spoken-guidance'
+import { saveLanguage, speakGuidance, type AppLanguage } from './spoken-guidance'
 import { sendRecording } from './voice-client'
 import { startRecording, type VoiceRecording } from './voice-recording'
 
 type Evaluation = { voice: boolean }
 type Entry = { language?: AppLanguage; destination?: string } & Partial<StaffSession>
 
-export function VoiceEntry({ onLogin }: { onLogin: (profile: StaffSession) => void }) {
+export function VoiceEntry({ onLogin, languageOnly = false }: { onLogin?: (profile: StaffSession) => void; languageOnly?: boolean }) {
   const [config, setConfig] = useState<Evaluation | null>(null)
-  const [language, setLanguage] = useState<AppLanguage>(() => savedLanguage() ?? 'English')
+  const { language, t } = useLanguage()
   const [phase, setPhase] = useState('Ready')
   const controller = useRef<AbortController | null>(null)
   const recording = useRef<VoiceRecording | null>(null)
@@ -28,8 +29,7 @@ export function VoiceEntry({ onLogin }: { onLogin: (profile: StaffSession) => vo
 
   function choose(value: AppLanguage) {
     saveLanguage(value)
-    setLanguage(value)
-    speakGuidance(value, 'welcome')
+    speakGuidance(value, 'languageChanged')
   }
 
   function finish() {
@@ -43,17 +43,17 @@ export function VoiceEntry({ onLogin }: { onLogin: (profile: StaffSession) => vo
       return
     }
     setPhase('Thinking')
-    void sendRecording<Entry>('/auth/local-evaluation/voice', clip, active.signal).then(result => {
+    void sendRecording<Entry>('/auth/local-evaluation/voice' + (languageOnly ? '?languageOnly=true' : ''), clip, active.signal).then(result => {
       if (active.signal.aborted) return
       const next = languages.find(item => item === result.language) ?? language
-      if (result.language === next) { saveLanguage(next); setLanguage(next) }
+      if (result.language === next) saveLanguage(next)
       if (result.role === 'caregiver' && typeof result.id === 'string') {
         speakGuidance(next, 'signedIn')
-        onLogin(result as StaffSession)
+        onLogin?.(result as StaffSession)
         navigate('/caregiver')
       } else if (result.destination === 'caregiver' || result.destination === 'admin') navigate('/' + result.destination + '/login')
       else if (result.destination === 'patient') navigate('/patient')
-      else if (result.language === next) speakGuidance(next, 'welcome')
+      else if (result.language === next) speakGuidance(next, 'languageChanged')
       setPhase('Ready')
     }).catch(() => {
       if (active.signal.aborted) return
@@ -81,18 +81,18 @@ export function VoiceEntry({ onLogin }: { onLogin: (profile: StaffSession) => vo
   return <section className="card agent-panel" aria-label="Spoken sign-in guidance">
     <div className="action-row">
       <button type="button" className="button button-secondary" onClick={() => speakGuidance(language, 'welcome')}>🔊 {voiceLabel(language, 'Hear guidance')}</button>
-      <label>Language
+      <label>{t('Language')}
         <select value={language} onChange={event => {
           const next = languages.find(item => item === event.currentTarget.value)
           if (next) choose(next)
         }}>{languageChoices.map(item => <option value={item.language} key={item.language} lang={item.tag}>{item.native}</option>)}</select>
       </label>
       {config?.voice && (phase === 'Listening' ? <button type="button" className="button" data-voice-finish onClick={finish}>{voiceLabel(language, 'Stop and send')}</button>
-        : <button type="button" className="button" onClick={() => void listen()} disabled={phase === 'Thinking' || phase === 'Allow microphone'}>🎙 Speak to choose</button>)}
+        : <button type="button" className="button" onClick={() => void listen()} disabled={phase === 'Thinking' || phase === 'Allow microphone'}>🎙 {t('Speak to choose')}</button>)}
       {config?.voice && ['Listening', 'Thinking', 'Allow microphone'].includes(phase) && <button type="button" className="button button-secondary" onClick={() => {
         controller.current?.abort(); controller.current = null; recording.current = null; setPhase('Ready')
       }}>Cancel</button>}
     </div>
-    {config?.voice && <p role="status">{voiceLabel(language, phase)} · Never say your password.</p>}
+    {config?.voice && <p role="status">{voiceLabel(language, phase)} · {t('Never say your password.')}</p>}
   </section>
 }

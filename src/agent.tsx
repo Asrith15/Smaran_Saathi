@@ -1,5 +1,5 @@
-import { voiceLabel } from './voice-labels'
-import { savedLanguage, saveLanguage, speakGuidance } from './spoken-guidance'
+import { useLanguage } from './i18n'
+import { saveLanguage, speakGuidance } from './spoken-guidance'
 import { agentDestination } from './agent-navigation'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -30,9 +30,9 @@ export function CaregiverAgent({ patients, refresh, expire, signOut }: {
 }) {
   const [selected, setSelected] = useState('')
   const patient = patients.find(item => item.id === selected) ?? patients.find(item => item.id === '20000000-0000-4000-8000-000000000001') ?? patients[0]
-  const [language, setLanguage] = useState<typeof languages[number]>(() => savedLanguage() ?? 'English')
+  const { language, t } = useLanguage()
   if (!patient) return null
-  return <AgentPanel key={patient.id} role="caregiver" patient={patient} language={language} refresh={refresh} expire={expire} signOut={signOut} changeLanguage={next => { saveLanguage(next); setLanguage(next) }}>
+  return <AgentPanel key={patient.id} role="caregiver" patient={patient} language={language} refresh={refresh} expire={expire} signOut={signOut} changeLanguage={saveLanguage}>
     {patients.length > 1 && <label>Patient
       <select value={patient.id} onChange={event => setSelected(event.target.value)}>
         {patients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -41,7 +41,7 @@ export function CaregiverAgent({ patients, refresh, expire, signOut }: {
     <label>Voice language
       <select value={language} onChange={event => {
         const next = languages.find(value => value === event.target.value)
-        if (next) { saveLanguage(next); setLanguage(next) }
+        if (next) saveLanguage(next)
       }}>{languages.map(value => <option key={value}>{value}</option>)}</select>
     </label>
   </AgentPanel>
@@ -78,7 +78,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
   const path = `/patients/${patient.id}/agent/${role}`
   const patientRole = role === 'patient'
   const offHome = patientRole && location.pathname.replace(/\/+$/, '') !== '/patient'
-  const label = (value: string) => voiceLabel(language, value)
+  const { t: label } = useLanguage()
   const active = ['Listening', 'Thinking', 'Acting', 'Speaking'].includes(status)
 
   useEffect(() => {
@@ -143,8 +143,12 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
         const nextLanguage = languages.find(item => item === event.target)
         if (nextLanguage) {
           setContinuous(false)
+          continuousRef.current = false
           changeLanguage(nextLanguage)
-          speakGuidance(nextLanguage, 'welcome')
+          if (data.audio) {
+            setStatus('Speaking')
+            await playback.play(data.audio, () => {}, () => setStatus(next), () => setStatus(next))
+          } else speakGuidance(nextLanguage, 'languageChanged')
         }
         return
       }
@@ -179,7 +183,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       continuousRef.current = false
       setStatus('Error')
       setResult({
-        replyText: failure instanceof RequestError && failure.message !== 'Voice request failed.' ? failure.message
+        replyText: failure instanceof RequestError && failure.message !== 'Voice request failed.' ? label(failure.message)
           : confirming ? 'The result could not be confirmed. Check the saved records before retrying.'
             : 'The request could not be completed. Check the saved records or try typing.',
         interactionState: 'error', outcomes: [],
@@ -247,7 +251,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
 
   if (patientRole && !config?.available) return null
   return <Card className="agent-panel">
-    <h2>{patientRole ? 'Ask SmaranSaathi' : 'Caregiver agent'}</h2>
+    <h2>{label(patientRole ? 'Ask SmaranSaathi' : 'Caregiver agent')}</h2>
     {!config ? <p role="status">Checking agent availability…</p> : !config.available ? <p>{config.issue}</p> : <>
       <p>Fictional demo data only.</p>
       <div className="agent-settings">{children}</div>

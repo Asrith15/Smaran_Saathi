@@ -89,11 +89,11 @@ async function provider(path: string, key: string, body: FormData | Record<strin
   }
 }
 
-export async function transcribe(audio: Buffer, language: VoiceLanguage | 'auto', key: string, signal: AbortSignal) {
+export async function transcribe(audio: Buffer, language: VoiceLanguage | 'auto', key: string, signal: AbortSignal, mode: 'transcribe' | 'codemix' = 'transcribe') {
   const form = new FormData()
   form.set('file', new Blob([Uint8Array.from(audio)], { type: 'audio/wav' }), 'utterance.wav')
   form.set('model', 'saaras:v4')
-  form.set('mode', 'transcribe')
+  form.set('mode', mode)
   form.set('language_code', language === 'auto' ? 'unknown' : voices[language].code)
   const result = await provider('/speech-to-text', key, form, signal)
   const transcript = typeof result?.transcript === 'string' ? result.transcript.trim().slice(0, 750) : ''

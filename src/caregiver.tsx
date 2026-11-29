@@ -1,3 +1,4 @@
+import { useLanguage } from './i18n'
 import { useEffect, useState, type FormEvent } from 'react'
 import { PasskeyButton } from './passkeys'
 import { ButtonLink, Card, PageHeader } from './ui'
@@ -15,8 +16,9 @@ export const caregiverSections = [
 ]
 
 export function CaregiverOverview({ caregiver, patients }: { caregiver?: Caregiver; patients: DemoPatient[] }) {
+  const { t: tr } = useLanguage()
   return <>
-    <PageHeader title="Caregiver workspace" description={`View the patients assigned to ${caregiver?.name ?? 'the demo caregiver'}.`} />
+    <PageHeader title={tr("Caregiver workspace")} description={`View the patients assigned to ${caregiver?.name ?? 'the demo caregiver'}.`} />
     <PasskeyButton enroll />
     <div className="metric-grid"><Metric label="Assigned patients" value={patients.length} /></div>
     <Card className="panel"><h2>Assigned patients</h2><RecordList empty="There are no patients to show.">

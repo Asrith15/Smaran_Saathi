@@ -1,6 +1,8 @@
+import { interfaceText } from '../server/ui-messages'
 import { languages } from './demo'
 
 export type AppLanguage = typeof languages[number]
+let currentLanguage: AppLanguage | undefined
 const storageKey = 'smaran-saathi.patient-language'
 export const languageTags: Record<AppLanguage, string> = {
   English: 'en-IN', Tamil: 'ta-IN', Hindi: 'hi-IN', Kannada: 'kn-IN',
@@ -10,14 +12,25 @@ export const languageTags: Record<AppLanguage, string> = {
 export function savedLanguage() {
   try {
     const value = localStorage.getItem(storageKey)
-    return languages.find(language => value === language)
-  } catch { return undefined }
+    return languages.find(language => value === language) ?? currentLanguage
+  } catch { return currentLanguage }
 }
 
 export function saveLanguage(language: AppLanguage) {
+  currentLanguage = language
   try { localStorage.setItem(storageKey, language) } catch { /* Keep this visit usable. */ }
   window.dispatchEvent(new CustomEvent<AppLanguage>('smaran-language', { detail: language }))
 }
+
+export const languageChoices: { language: AppLanguage; native: string; tag: string }[] = [
+  { language: 'Tamil', native: 'தமிழ்', tag: 'ta' },
+  { language: 'English', native: 'English', tag: 'en' },
+  { language: 'Hindi', native: 'हिन्दी', tag: 'hi' },
+  { language: 'Telugu', native: 'తెలుగు', tag: 'te' },
+  { language: 'Kannada', native: 'ಕನ್ನಡ', tag: 'kn' },
+  { language: 'Bengali', native: 'বাংলা', tag: 'bn' },
+  { language: 'Malayalam', native: 'മലയാളം', tag: 'ml' },
+]
 
 const copy: Record<AppLanguage, readonly [string, string, string, string]> = {
   English: ['Welcome to SmaranSaathi. Say a language name, open Patient Mode, or open the caregiver demo. Never say your password.', 'You are signed in as the caregiver.', 'I could not complete sign-in. Try again, or use the sign-in form.', 'You have signed out.'],
@@ -46,9 +59,9 @@ const moduleGuide: Record<AppLanguage, string> = {
   Bengali: 'এই পাতায় সাহায্য চাইতে মাইক্রোফোন চাপুন, অথবা ফিরে যেতে বলুন।',
 }
 
-export function speakGuidance(language: AppLanguage, message: 'welcome' | 'signedIn' | 'error' | 'signedOut' | 'passkeySaved' | 'module') {
+export function speakGuidance(language: AppLanguage, message: 'welcome' | 'signedIn' | 'error' | 'signedOut' | 'passkeySaved' | 'module' | 'languageChanged') {
   if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return
-  const utterance = new SpeechSynthesisUtterance(message === 'module' ? moduleGuide[language] : message === 'passkeySaved' ? passkeySaved[language] : copy[language][['welcome', 'signedIn', 'error', 'signedOut'].indexOf(message)])
+  const utterance = new SpeechSynthesisUtterance(message === 'languageChanged' ? interfaceText(language, 'Language changed.') : message === 'module' ? moduleGuide[language] : message === 'passkeySaved' ? passkeySaved[language] : copy[language][['welcome', 'signedIn', 'error', 'signedOut'].indexOf(message)])
   utterance.lang = languageTags[language]
   const locale = utterance.lang.split('-')[0]
   const voice = speechSynthesis.getVoices().find(item => item.localService && item.lang.toLowerCase().split(/[-_]/)[0] === locale)

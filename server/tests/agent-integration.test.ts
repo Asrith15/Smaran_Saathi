@@ -209,6 +209,22 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   assert.equal(unknown.outcomes[0].status, 'failed')
   assert.equal(unknown.pendingConfirmation, undefined)
 
+  const languageSave = await fetch(origin + '/api/auth/language', {
+    method: 'PUT', headers: { Cookie: patientPreview!, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ language: 'Bengali' }),
+  })
+  assert.equal(languageSave.status, 204)
+  assert.equal((await request('/auth/session', 200, patientPreview)).data.interfaceLanguage, 'Bengali')
+  const offer = await turn(patientPreview, 'patient', 'என் பொண்ணு ஞாபகமா இருக்கு.', {
+    name: 'family_memory', args: { mode: 'offer', name: 'Kavitha', relationship: 'daughter' },
+  })
+  assert.match(offer.replyText, /Kavitha/)
+  assert.equal(offer.navigationEvent, undefined)
+  const show = await turn(patientPreview, 'patient', 'அவளோட போட்டோ காட்டு.', {
+    name: 'family_memory', args: { mode: 'show', recent: true },
+  })
+  assert.equal(show.navigationEvent.kind, 'familyPerson')
+  assert.equal(show.navigationEvent.target, (await listResource('family', patientId)).find(row => row.name === 'Kavitha').id)
   const pictures = await turn(patientPreview, 'patient', "Let's play with pictures.", { name: 'launch_activity', args: { activity: 'pictures' } })
   assert.deepEqual(pictures.navigationEvent, { kind: 'activity', target: 'pictures' })
   const anyActivity = await turn(patientPreview, 'patient', 'I want to play a game.', { name: 'launch_activity', args: {} })

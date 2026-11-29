@@ -1,3 +1,5 @@
+import { interfaceKeys, interfaceLocales, interfaceText } from '../ui-messages.ts'
+import { localClockLabel } from '../locale-format.ts'
 import { photoColumns } from '../photo-content.ts'
 import { agentDestination } from '../../src/agent-navigation.ts'
 import assert from 'node:assert/strict'
@@ -106,4 +108,39 @@ test('image storage rejects mismatched formats, unsafe media, and missing bytes'
   assert.throws(() => photoColumns({ type: 'image/svg+xml', base64: 'PHN2Zz4=' }), { status: 400 })
   assert.throws(() => photoColumns({ type: 'image/webp', base64: '' }), { status: 400 })
   assert.deepEqual(photoColumns(null), { image_bytes: null, image_type: null, image_version: null })
+})
+
+test('shared interface keys are complete and unique for every authored locale', () => {
+  assert.equal(new Set(interfaceKeys).size, interfaceKeys.length)
+  for (const [language, values] of Object.entries(interfaceLocales)) {
+    assert.equal(values.length, interfaceKeys.length, language)
+    assert(values.every(value => value.trim().length > 0), language)
+    assert.notEqual(interfaceText(language, 'Language changed.'), 'Language changed.', language)
+    assert.notEqual(localClockLabel('09:30', language), '09:30', language)
+  }
+  assert.equal(interfaceText('Tamil', 'Kavitha'), 'Kavitha')
+})
+
+test('patient family lookup routes remain inside the gallery', () => {
+  const id = '30000000-0000-4000-8000-000000000001'
+  assert.equal(agentDestination('patient', { kind: 'familyPerson', target: id }), '/patient/family?person=' + id)
+  assert.equal(agentDestination('patient', { kind: 'familyPerson', target: '../caregiver' }), undefined)
+  assert.equal(agentDestination('caregiver', { kind: 'familyPerson', target: id }), undefined)
+})
+
+test('language can change without approving or discarding a pending edit', async () => {
+  const draft: NonNullable<AgentContextState['confirmation']> = {
+    id: 'pending', summary: 'Keep this confirmation', expires: Date.now() + 60000,
+    execute: async () => assert.fail('Language choice executed the pending edit'),
+  }
+  const state: AgentContextState = { confirmation: draft }
+  const result = await runAgentTurn(planner([{ name: 'change_interface_language', args: { language: 'Tamil' } }]),
+    context, state, 'என்னுடன் தமிழில் பேசுங்கள்', signal, async (_call, _context, active) => {
+      active.event = { kind: 'language', target: 'Tamil' }
+      return { tool: 'change_interface_language', status: 'success', message: 'Language changed.' }
+    })
+  assert.equal(state.confirmation, draft)
+  assert.equal(result.result.interactionState, 'confirmation_required')
+  assert.equal(result.result.navigationEvent?.target, 'Tamil')
+  assert.equal(result.result.pendingConfirmation?.id, 'pending')
 })

@@ -1,6 +1,8 @@
+import { languages } from './demo'
+import { useLanguage } from './i18n'
 import { PasskeyButton } from './passkeys'
 import { VoiceEntry } from './voice-entry'
-import { savedLanguage, speakGuidance } from './spoken-guidance'
+import { savedLanguage, saveLanguage, speakGuidance } from './spoken-guidance'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { request, RequestError, type StaffSession } from './api-data'
@@ -20,6 +22,27 @@ export function useStaffSession() {
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [])
+
+  const accountId = user?.id
+  const accountLanguage = user?.interfaceLanguage
+  useEffect(() => {
+    if (!accountId) return
+    const stored = languages.find(language => language === accountLanguage)
+    if (!savedLanguage() && stored) saveLanguage(stored)
+    let pending = Promise.resolve()
+    const controller = new AbortController()
+    function synchronize() {
+      const language = savedLanguage()
+      if (language) pending = pending.then(async () => {
+        if (controller.signal.aborted) return
+        await request('/auth/language', { method: 'PUT', body: { language } },
+          AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
+      }).catch(() => {})
+    }
+    if (savedLanguage() !== stored) synchronize()
+    window.addEventListener('smaran-language', synchronize)
+    return () => { controller.abort(); window.removeEventListener('smaran-language', synchronize) }
+  }, [accountId, accountLanguage])
 
   async function signIn(role: StaffSession['role'], email: string, password: string) {
     const profile = await request<StaffSession>('/auth/login', { method: 'POST', body: { role, email, password } })
@@ -46,6 +69,7 @@ export function useStaffSession() {
 }
 
 export function StaffLogin({ role, session }: { role: StaffSession['role']; session: ReturnType<typeof useStaffSession> }) {
+  const { t } = useLanguage()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   type Credentials = { email: string; password: string }
@@ -87,7 +111,7 @@ export function StaffLogin({ role, session }: { role: StaffSession['role']; sess
     <Brand />
     <Card className="login-card">
       <Badge tone={role === 'admin' ? 'lavender' : 'sand'}>{title} access</Badge>
-      <PageHeader title={`${title} login`} description="Sign in to open your workspace." />
+      <PageHeader title={t(`${title} login`)} description={t('Sign in to open your workspace.')} />
       {role === 'caregiver' && <VoiceEntry onLogin={session.acceptVoiceLogin} />}
       {demo && <section className="demo-credentials" aria-label="Demo credentials for evaluators">
         <p><code>{demo.email}</code> · <code>{demo.password}</code></p>
@@ -100,10 +124,10 @@ export function StaffLogin({ role, session }: { role: StaffSession['role']; sess
       </section>}
       {role === 'caregiver' && !session.loading && <PasskeyButton onLogin={session.acceptVoiceLogin} />}
       <form ref={form} className="demo-form staff-login-form" onSubmit={submit}>
-        <label>Email<input name="email" type="email" autoComplete="username" required maxLength={254} /></label>
-        <label>Password<input name="password" type="password" autoComplete="current-password" required maxLength={72} /></label>
-        {error && <p role="alert" className="form-error">{error}</p>}
-        <button type="submit" className="button" disabled={submitting || session.loading}>{submitting ? 'Signing in…' : 'Sign in'}</button>
+        <label>{t('Email')}<input name="email" type="email" autoComplete="username" required maxLength={254} /></label>
+        <label>{t('Password')}<input name="password" type="password" autoComplete="current-password" required maxLength={72} /></label>
+        {error && <p role="alert" className="form-error">{t(error)}</p>}
+        <button type="submit" className="button" disabled={submitting || session.loading}>{submitting ? 'Signing in…' : t('Sign in')}</button>
       </form>
       <ButtonLink to="/" secondary>Back to home</ButtonLink>
     </Card>

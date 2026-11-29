@@ -9,7 +9,7 @@ import { rateLimit } from 'express-rate-limit'
 import { ApiError, choice, invalid, languages, object, text } from './api-validation.ts'
 import { database } from './database.ts'
 
-export type Staff = {
+export type Staff = { interfaceLanguage?: string | null;
   id: string; name: string; email: string; role: 'admin' | 'caregiver'; active: boolean
   phone?: string; address?: string; imageVersion?: string | null; version?: number
 }
@@ -46,7 +46,7 @@ async function currentStaff(req: Request) {
   if (!token) return null
   const { rows: [user] } = await database.query<Staff>(`
     SELECT u.id, u.name, u.email, u.role, u.active, u.phone, u.address,
-      u.image_version AS "imageVersion", u.profile_version AS version FROM staff_sessions s
+      u.image_version AS "imageVersion", u.profile_version AS version, u.interface_language AS "interfaceLanguage" FROM staff_sessions s
     JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active
   `, [token])
@@ -106,7 +106,7 @@ async function login(req: Request, res: Response, input: unknown, expectedId?: s
   }
   const role = choice(body, 'role', ['admin', 'caregiver'])
   const { rows: [user] } = await database.query<Staff & { password_hash: string | null }>(
-    'SELECT id, name, email, role, active, phone, address, image_version AS "imageVersion", profile_version AS version, password_hash FROM users WHERE lower(email)=$1 AND role=$2',
+    'SELECT id, name, email, role, active, phone, address, image_version AS "imageVersion", profile_version AS version, interface_language AS "interfaceLanguage", password_hash FROM users WHERE lower(email)=$1 AND role=$2',
     [body.email.trim().toLowerCase(), role],
   )
   const valid = await compare(body.password, user?.password_hash ?? await dummyHash)
@@ -132,8 +132,8 @@ async function issueSession(req: Request, res: Response, user: Staff & { passwor
 
   if (current) clearAgentSession(current)
   res.cookie(cookieName, token, { ...cookieOptions, maxAge: lifetime })
-  const { id, name, email, role, active, phone, address, imageVersion, version } = user
-  const profile = { id, name, email, role, active, phone, address, imageVersion, version }
+  const { id, name, email, role, active, phone, address, imageVersion, version, interfaceLanguage } = user
+  const profile = { id, name, email, role, active, phone, address, imageVersion, version, interfaceLanguage }
   res.json({ data: language ? { ...profile, language } : profile })
 }
 
@@ -179,7 +179,7 @@ auth.post('/local-evaluation/voice', limitLogin, raw({ type: 'audio/wav', limit:
   const utterance = await transcribe(checkClip(req.body), 'auto', key, signal)
   const step = await geminiProvider().begin({
     utterance, tools: [entryTool], signal,
-    prompt: 'Classify the request to select a language or open a role. If the user asks for the caregiver demo, select demo. Never ask for names, emails, passwords or other credentials. Do not return transcripts or free-form replies.',
+    prompt: (req.query.languageOnly === 'true' ? 'Only select a language, never choose a destination. ' : '') + 'Classify the request to select a language or open a role. If the user asks for the caregiver demo, select demo. Never ask for names, emails, passwords or other credentials. Do not return transcripts or free-form replies.',
   })
   const call = step.calls[0]
   if (step.calls.length !== 1 || call.name !== entryTool.name) {
@@ -189,7 +189,7 @@ auth.post('/local-evaluation/voice', limitLogin, raw({ type: 'audio/wav', limit:
   const args = object(call.args)
   if (Object.keys(args).some(field => field !== 'language' && field !== 'destination')) invalid('voice entry')
   const language = args.language === undefined ? undefined : choice(args, 'language', languages)
-  const destination = args.destination === undefined ? undefined : choice(args, 'destination', ['caregiver', 'patient', 'admin', 'demo'])
+  const destination = req.query.languageOnly === 'true' || args.destination === undefined ? undefined : choice(args, 'destination', ['caregiver', 'patient', 'admin', 'demo'])
   if (destination === 'demo') {
     signal.throwIfAborted()
     return login(req, res, { email: demoEmail, password: evaluationPassword(req), role: 'caregiver' }, demoId, language)
@@ -198,6 +198,16 @@ auth.post('/local-evaluation/voice', limitLogin, raw({ type: 'audio/wav', limit:
 })
 
 auth.get('/session', requireStaff(), (_req, res) => res.json({ data: res.locals.user }))
+
+auth.put('/language', requireStaff(), async (req, res) => {
+  const language = choice(object(req.body), 'language', languages)
+  const updated = await database.query(
+    'UPDATE users SET interface_language=$2 WHERE id=$1 AND active',
+    [res.locals.user.id, language],
+  )
+  if (!updated.rowCount) throw new ApiError(401, 'Please sign in to continue.')
+  res.status(204).end()
+})
 
 auth.post('/logout', async (req, res) => {
   const token = sessionToken(req)

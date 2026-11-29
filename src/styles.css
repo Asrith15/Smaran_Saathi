@@ -358,3 +358,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .patient-agent[data-contrast="true"] { --color-muted: #182923; --color-action: #173b30; }
 .patient-agent[data-text-size="Large"] { font-size: 1.125rem; }
 .patient-agent[data-text-size="Extra Large"] { font-size: 1.3rem; }
+
+:lang(ta) { --regional-font: 'Noto Sans Tamil'; }
+:lang(te) { --regional-font: 'Noto Sans Telugu'; }
+:lang(ml) { --regional-font: 'Noto Sans Malayalam'; }
+:lang(kn) { --regional-font: 'Noto Sans Kannada'; }
+:lang(hi) { --regional-font: 'Noto Sans Devanagari'; }
+:lang(bn) { --regional-font: 'Noto Sans Bengali'; }
+body, [lang] { font-family: var(--regional-font, var(--font-sans)), var(--font-sans); }
+[data-language-control], .button, .page-heading { overflow-wrap: anywhere; }

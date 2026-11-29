@@ -104,7 +104,7 @@ export function passkeyRouter(requireCaregiver: RequestHandler, limit: RequestHa
     const denied = () => new ApiError(401, 'This passkey could not sign in. Use a different passkey or the sign-in form.')
     if (typeof response?.id !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(response.id)) throw denied()
     const { rows: [record] } = await database.query<Account & { public_key: Buffer; counter: string }>(`
-      SELECT u.id,u.name,u.email,u.role,u.active,u.password_hash,k.public_key,k.counter
+      SELECT u.id,u.name,u.email,u.role,u.active,u.password_hash,u.interface_language AS "interfaceLanguage",k.public_key,k.counter
       FROM caregiver_passkeys k JOIN users u ON u.id=k.user_id
       WHERE k.id=$1 AND u.role='caregiver' AND u.active
     `, [response.id])

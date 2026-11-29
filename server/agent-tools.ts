@@ -1,3 +1,5 @@
+import { localClockLabel } from './locale-format.ts'
+import { interfaceText } from './ui-messages.ts'
 import { randomUUID } from 'node:crypto'
 import { ApiError, activityCategories, bool, choice, choices, invalid, languages, object, text, weekdays } from './api-validation.ts'
 import { activityIds, caregiverPages, listNames, patientPages, patientIdentityFields, profileFields, scheduleNames } from './agent-schema.ts'
@@ -11,13 +13,14 @@ import type { AgentCall } from './agent-provider.ts'
 
 export type AgentRole = 'caregiver' | 'patient'
 export type AgentContext = { role: AgentRole; patientId: string; userId: string; language: string; now: Date; localDate?: string; voice?: boolean }
-export type AgentEvent = { kind: 'page' | 'activity' | 'story' | 'interface' | 'language' | 'photo'; target: string }
+export type AgentEvent = { kind: 'page' | 'activity' | 'story' | 'interface' | 'language' | 'photo' | 'familyPerson'; target: string }
 type Row = Record<string, unknown>
 export type Outcome = { tool: string; status: 'success' | 'clarification' | 'confirmation' | 'failed' | 'skipped'; message: string; rows?: string[]; changed?: boolean; speech?: string }
 type Confirmation = { id: string; summary: string; expires: number; execute: () => Promise<Outcome> }
 type ScheduleName = typeof scheduleNames[number]
 type ScheduleDraft = { resource: ScheduleName; operation: 'create' | 'update'; title?: string; input: Row; id?: string }
 export type AgentContextState = { drafts?: ScheduleDraft[]; lastSchedule?: { resource: ScheduleName; id: string }; lastStory?: string; lastFamily?: string;
+  memoryPerson?: string; lastSpeech?: { text: string; language: string }; slowSpeech?: boolean;
   recordDraft?: { resource: 'family' | 'photos' | 'stories'; fields: Row }; event?: AgentEvent; confirmation?: Confirmation }
 
 function only(input: unknown, keys: readonly string[]) {
@@ -129,7 +132,7 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
     visual: args.visual === undefined ? start.visual ?? true : bool(args, 'visual'),
     voice: args.voice === undefined ? start.voice ?? false : bool(args, 'voice'),
   }
-  const question = missingScheduleField(record)
+  const question = missingScheduleField(record, context.language)
   if (question) {
     const draft = { operation: mode, resource, title, input: record, id: existing?.id } satisfies ScheduleDraft
     const drafts = state.drafts ??= []
@@ -155,7 +158,7 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
     }
   }
   if (existing && context.voice) {
-    return propose(state, tool, context.now, `Save these schedule details: ${summarize(resource, record)}?`, async () => {
+    return propose(state, tool, context.now, [interfaceText(context.language, 'Save these schedule details:'), summarize(resource, { ...record, time: localClockLabel(String(record.time), context.language) })].join(' '), async () => {
       const current = await getResource(resource, context.patientId, existing.id)
       if (JSON.stringify(current) !== JSON.stringify(existing)) throw new ApiError(409, 'This entry changed. Ask again.')
       return complete(await saveResource(resource, context.patientId, record, existing.id), 'Schedule entry updated.', true)
@@ -165,17 +168,18 @@ async function scheduleChange(input: unknown, context: AgentContext, state: Agen
   return complete(saved, existing ? 'Schedule entry updated.' : 'Schedule entry added.', true)
 }
 
-function missingScheduleField(record: Row) {
+function missingScheduleField(record: Row, language: string) {
   const recurrence = objectOrEmpty(record.recurrence)
-  if (!record.time) return `What time should I use for ${record.title}? Please include AM or PM.`
-  if (!recurrence.kind) return `Should ${record.title} happen every day, on specific weekdays, or on one date?`
-  if (recurrence.kind === 'once' && !recurrence.date) return `What date should I use for ${record.title}?`
-  if (recurrence.kind === 'weekly' && !(recurrence.days as string[] | undefined)?.length) return `Which weekdays should I use for ${record.title}?`
+  const say = (key: string) => interfaceText(language, key)
+  if (!record.time) return language === 'English' ? `What time should I use for ${record.title}?` : say('What time should I use? Please include morning or evening.')
+  if (!recurrence.kind) return language === 'English' ? `Should ${record.title} repeat every day, on selected days, or just once?` : say('Should this happen every day, on weekdays you choose, or just once?')
+  if (recurrence.kind === 'once' && !recurrence.date) return say('What date should I use?')
+  if (recurrence.kind === 'weekly' && !(recurrence.days as string[] | undefined)?.length) return say('Which days of the week should I use?')
 }
 
-export function scheduleQuestion(state: AgentContextState) {
+export function scheduleQuestion(state: AgentContextState, language = 'English') {
   const draft = state.drafts?.[0]
-  return draft && missingScheduleField(draft.input)
+  return draft && missingScheduleField(draft.input, language)
 }
 
 const recordFields = {
@@ -187,6 +191,22 @@ const recordFields = {
 const confirmationRows = (fields: Row) => Object.entries(fields).map(([key, value]) =>
   `${key} · ${Array.isArray(value) ? value.map(item => typeof item === 'object' ? JSON.stringify(item) : String(item)).join('; ')
     : String(value)}`)
+
+const relationships = {
+  daughter: ['daughter', 'மகள்', 'కుమార్తె', 'മകൾ', 'ಮಗಳು', 'बेटी', 'মেয়ে'],
+  son: ['son', 'மகன்', 'కుమారుడు', 'മകൻ', 'ಮಗ', 'बेटा', 'ছেলে'],
+  mother: ['mother', 'அம்மா', 'అమ్మ', 'അമ്മ', 'ತಾಯಿ', 'माँ', 'মা'],
+  father: ['father', 'அப்பா', 'నాన్న', 'അച്ഛൻ', 'ತಂದೆ', 'पिता', 'বাবা'],
+  sister: ['sister', 'சகோதரி', 'సోదరి', 'സഹോദരി', 'ಸಹೋದರಿ', 'बहन', 'বোন'],
+  brother: ['brother', 'சகோதரர்', 'సోదరుడు', 'സഹോദരൻ', 'ಸಹೋದರ', 'भाई', 'ভাই'],
+  spouse: ['spouse', 'husband', 'wife', 'துணை', 'జీవిత భాగస్వామి', 'ജീവിതപങ്കാളി', 'ಸಂಗಾತಿ', 'जीवनसाथी', 'জীবনসঙ্গী'],
+  granddaughter: ['granddaughter', 'பேத்தி', 'మనవరాలు', 'കൊച്ചുമകൾ', 'ಮೊಮ್ಮಗಳು', 'पोती', 'নাতনি'],
+  grandson: ['grandson', 'பேரன்', 'మనవడు', 'കൊച്ചുമകൻ', 'ಮೊಮ್ಮಗ', 'पोता', 'নাতি'],
+}
+
+function normalized(value: unknown) {
+  return typeof value === 'string' ? value.normalize('NFC').trim().toLowerCase() : ''
+}
 
 const nextLabels: Record<string, [string, string]> = {
   English: ['Next on your schedule', 'There is nothing else on your schedule today.'],
@@ -206,6 +226,53 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
   const zone = patient.profile?.timezone || 'Asia/Kolkata'
   const clock = scheduleClock(zone, now)
   switch (tool) {
+    case 'family_memory': {
+      if (role !== 'patient') invalid('agent tool')
+      const args = only(input, ['mode', 'name', 'relationship', 'recent'])
+      const mode = choice(args, 'mode', ['offer', 'show'])
+      const name = normalized(text(args, 'name', 100))
+      const recent = bool(args, 'recent', false)
+      const relation = args.relationship === undefined ? undefined :
+        choice(args, 'relationship', Object.keys(relationships)) as keyof typeof relationships
+      if (recent && (name || relation)) invalid('family selection')
+      if (!recent && !name && !relation && mode === 'show') {
+        state.event = { kind: 'page', target: 'family' }
+        return success(tool, interfaceText(language, 'Here is the family gallery.'))
+      }
+      const records = await listResource('family', patientId)
+      const matches = recent ? records.filter(entry => entry.id === state.memoryPerson) : records.filter(entry =>
+        (name || relation) && (!name || [normalized(entry.name), normalized(entry.preferredName)].includes(name))
+        && (!relation || relationships[relation].some(value => normalized(value) === normalized(entry.relationship))))
+      if (matches.length !== 1) {
+        state.memoryPerson = undefined
+        return clarify(tool, interfaceText(language, matches.length > 1 || recent || (!name && !relation) ? 'Which family member do you mean?' : 'I couldn’t find that person in your family records.'))
+      }
+      const person = matches[0]
+      state.memoryPerson = person.id
+      if (mode === 'show') {
+        state.event = { kind: 'familyPerson', target: person.id }
+        return success(tool, interfaceText(language, 'Here is the family gallery.'))
+      }
+      const message = [
+        interfaceText(language, 'I’m sorry you’re missing someone.'), person.name,
+        interfaceText(language, 'You can ask me to show their photographs.'),
+      ].join(' ')
+      return success(tool, message, { speech: message })
+    }
+    case 'support': {
+      if (role !== 'patient') invalid('agent tool')
+      const args = only(input, ['feeling'])
+      const feeling = choice(args, 'feeling', ['sad', 'happy', 'unsure'])
+      const message = interfaceText(language, feeling === 'sad' ? 'I’m sorry you’re missing someone.' : 'I’m listening.')
+      return success(tool, message, { speech: message })
+    }
+    case 'speech_control': {
+      const action = choice(only(input, ['action']), 'action', ['repeat', 'slower', 'stop'])
+      if (action === 'stop') return success(tool, 'Done')
+      if (action === 'slower') state.slowSpeech = true
+      if (state.lastSpeech?.language !== language) return clarify(tool, 'I didn’t catch that. Please try saying it another way.')
+      return success(tool, state.lastSpeech.text, { speech: state.lastSpeech.text })
+    }
     case 'change_interface_language': {
       const target = choice(only(input, ['language']), 'language', languages)
       state.event = { kind: 'language', target }
@@ -239,7 +306,7 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       const entries = [...routines.filter(matchesDay), ...reminders]
         .filter(row => day !== 'next' || row.time >= clock.time)
         .sort((a, b) => a.time.localeCompare(b.time))
-      const rows = (day === 'next' ? entries.slice(0, 1) : entries.slice(0, 40)).map(row => `${row.time} · ${row.title}`)
+      const rows = (day === 'next' ? entries.slice(0, 1) : entries.slice(0, 40)).map(row => `${localClockLabel(String(row.time), language)} · ${row.title}`)
       if (role === 'patient') {
         const [next, empty] = nextLabels[language]
         const message = day === 'next' ? (rows.length ? `${next}. ${rows[0]}` : empty) : date
@@ -365,7 +432,9 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
       }
       validateResource(resource, record)
       if (!target) state.recordDraft = { resource, fields }
-      const summary = resource === 'family' ? `Save ${record.name} as ${record.relationship}?`
+      const summary = resource === 'family' ? (language === 'English' ? `Save ${record.name} as ${record.relationship}?`
+        : [interfaceText(language, 'Please confirm the change.'), `${interfaceText(language, 'Name')}: ${record.name}`,
+          `${interfaceText(language, 'Relationship')}: ${record.relationship}`].join(' '))
         : row ? `Update ${label(resource, row)}?` : `Create this ${resource === 'photos' ? 'photo entry' : 'story'}?`
       return propose(state, tool, now, summary, async () => {
         if (row) {
@@ -377,7 +446,7 @@ export async function executeAgentCall(call: AgentCall, context: AgentContext, s
         if (resource === 'family') state.lastFamily = saved.id
         return success(tool, row ? 'Record updated.' : 'Record created.', {
           changed: true, rows: [summarize(resource, saved)],
-          speech: resource === 'family' ? 'Family member saved. You can ask me to open the photo controls.' : undefined,
+          speech: resource === 'family' ? interfaceText(language, 'Family member saved. You can ask me to open the photo controls.') : undefined,
         })
       }, confirmationRows(fields))
     }

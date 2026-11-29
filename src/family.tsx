@@ -1,3 +1,4 @@
+import { useLanguage } from './i18n'
 import { LiveFamilyVoice, type FamilyVoiceSelection } from './live-family-voice'
 import { usePatientVoice } from './voice-client'
 import { usePatientLanguage } from './patient-language'
@@ -46,6 +47,7 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
   members: FamilyMember[]
   onCancel: () => void
 }) {
+  const { t: tr } = useLanguage()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const alive = useRef(false)
@@ -111,8 +113,8 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
     <form className="demo-form family-form" onSubmit={save}>
       <fieldset disabled={pending}>
         {editor.kind === 'member' ? <>
-          <label>Name<input name="name" autoFocus required maxLength={100} defaultValue={member?.name} /></label>
-          <label>Relationship<input name="relationship" required maxLength={100} defaultValue={member?.relationship} /></label>
+          <label>{tr("Name")}<input name="name" autoFocus required maxLength={100} defaultValue={member?.name} /></label>
+          <label>{tr("Relationship")}<input name="relationship" required maxLength={100} defaultValue={member?.relationship} /></label>
           <label>Preferred name<input name="preferredName" maxLength={100} defaultValue={member?.preferredName} /></label>
           <label>Short description<textarea name="description" maxLength={300} defaultValue={member?.description} /></label>
         </> : <>
@@ -140,7 +142,7 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="action-row">
           <button className="button">{pending ? 'Checking photo…' : connected ? 'Save changes' : 'Save demo changes'}</button>
-          <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
+          <button type="button" className="button button-secondary" onClick={onCancel}>{tr("Cancel")}</button>
         </div>
       </fieldset>
     </form>
@@ -148,6 +150,7 @@ function FamilyForm({ editor, onSave, onCancel, connected, members }: {
 }
 
 function FamilyManager({ family, onChange, connected, requestedPhoto }: { family: FamilyCollection; connected: boolean; requestedPhoto?: string | null; onChange: (family: FamilyCollection) => Promise<boolean> }) {
+  const { t: tr } = useLanguage()
   const [editor, setEditor] = useState<Editor | null>(null)
   const opened = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -214,13 +217,13 @@ function FamilyManager({ family, onChange, connected, requestedPhoto }: { family
         <Photo file={member.photo} stored={member.imageUrl} />
         <MemberInfo member={member} />
         <div className="action-row family-card-content">
-          <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Edit ${member.name}`} onClick={() => setEditor({ kind: 'member', entry: member })}>Edit</button>
-          <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Remove ${member.name}`} onClick={() => setRemoval({ kind: 'member', entry: member })}>Remove</button>
+          <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Edit ${member.name}`} onClick={() => setEditor({ kind: 'member', entry: member })}>{tr("Edit")}</button>
+          <button type="button" className="button button-secondary" disabled={!!editor || !!removal} aria-label={`Remove ${member.name}`} onClick={() => setRemoval({ kind: 'member', entry: member })}>{tr("Remove")}</button>
         </div>
       </li>)}</ul> : <Card><p>{search ? 'No family members match your search.' : 'No family members have been added.'}</p></Card>}
     </section>
     <section className="family-section" aria-labelledby="albums-heading">
-      <h2 id="albums-heading">Photo albums</h2>
+      <h2 id="albums-heading">{tr("Photo albums")}</h2>
       <div className="toolbar">
         <div className="field"><label htmlFor="album-filter">Filter by album</label><select id="album-filter" value={album} onChange={event => setAlbum(event.target.value)}>
           <option value="all">All albums</option>
@@ -251,10 +254,11 @@ export function CaregiverFamily({ patients, families, onChange, connected }: {
   connected: boolean
   onChange: (patientId: string, family: FamilyCollection) => Promise<boolean>
 }) {
+  const { t: tr } = useLanguage()
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
   return <>
-    <PageHeader title="Family & Photos" description="Manage family members and photo albums for an assigned patient." />
+    <PageHeader title={tr("Family & Photos")} description="Manage family members and photo albums for an assigned patient." />
     {patient ? <>
       <div className="toolbar"><div className="field">
         <label htmlFor="family-patient">Patient</label>
@@ -268,7 +272,12 @@ export function CaregiverFamily({ patients, families, onChange, connected }: {
 }
 
 export function PatientFamily({ family, patientId, gentle = false }: { family: FamilyCollection; patientId?: string; gentle?: boolean }) {
+  const { t: tr } = useLanguage()
   const { t } = usePatientLanguage()
+  const [params] = useSearchParams()
+  const person = family.members.find(member => member.id === params.get('person'))
+  const members = person ? [person] : family.members
+  const photos = person ? family.photos.filter(photo => photo.familyMemberId === person.id) : family.photos
   const available = usePatientVoice(patientId)
   const [selected, setSelected] = useState<FamilyVoiceSelection>()
   function voice(entry: FamilyVoiceSelection, name: string) {
@@ -281,7 +290,8 @@ export function PatientFamily({ family, patientId, gentle = false }: { family: F
   return <main className="container patient-family">
     <Brand />
     <PageHeader title={t('My family')} description={t('Your family members and their photos.')} />
-    {family.members.length ? <ul className="family-grid">{family.members.map(member => <li className="card family-card" key={member.id}>
+    {person && <ButtonLink to="/patient/family" secondary>{t('My family')}</ButtonLink>}
+    {members.length ? <ul className="family-grid">{members.map(member => <li className="card family-card" key={member.id}>
       <Photo file={member.photo} stored={member.imageUrl} />
       <MemberInfo member={member} simple />
       <div className="family-card-content patient-voice-stack">
@@ -291,9 +301,9 @@ export function PatientFamily({ family, patientId, gentle = false }: { family: F
         </>}
       </div>
     </li>)}</ul> : <Card><p>There are no family members to show.</p></Card>}
-    {family.photos.length > 0 && <section className="family-section" aria-label="Photo albums">
+    {photos.length > 0 && <section className="family-section" aria-label={tr("Photo albums")}>
       <h2>{t('Photo albums')}</h2>
-      <ul className="family-grid">{family.photos.map(photo => <li className="card family-card" key={photo.id}>
+      <ul className="family-grid">{photos.map(photo => <li className="card family-card" key={photo.id}>
         <Photo file={photo.photo} stored={photo.imageUrl} />
         <div className="family-card-content patient-voice-stack">
           <h3>{photo.caption || 'Caption not provided'}</h3>

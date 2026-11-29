@@ -31,6 +31,8 @@ Open the caregiver overview or the assigned Patient Mode preview to use the role
 
 For evaluator voice entry, device sign-in, protected photo storage, and the remaining voice coverage, see the [voice-first access guide](docs/voice-access.md).
 
+See the [multilingual guide](docs/multilingual.md) for language preferences, contextual family requests, and the translation audit.
+
 ## Run from source for development
 
 Use Node.js 22.12 or later.

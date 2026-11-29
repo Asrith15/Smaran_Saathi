@@ -1,3 +1,4 @@
+import { useLanguage } from './i18n'
 import { useState, type FormEvent } from 'react'
 import { Badge, ButtonLink, Card, PageHeader } from './ui'
 import { Metric, RecordList } from './workspace'
@@ -10,8 +11,9 @@ export const adminSections = [
 ]
 
 export function AdminOverview({ caregivers, patients }: { caregivers: Caregiver[]; patients: DemoPatient[] }) {
+  const { t: tr } = useLanguage()
   return <>
-    <PageHeader title="Admin workspace" description="Manage caregiver accounts and see how patients are assigned." />
+    <PageHeader title={tr("Admin workspace")} description="Manage caregiver accounts and see how patients are assigned." />
     <div className="metric-grid">
       <Metric label="Active caregivers" value={caregivers.filter(person => person.active).length} />
       <Metric label="Total patients" value={patients.length} />
@@ -33,6 +35,7 @@ export function CaregiverManagement({ caregivers, patients, onSave }: {
   patients: DemoPatient[]
   onSave: (person: Caregiver, password?: string) => Promise<boolean>
 }) {
+  const { t: tr } = useLanguage()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [draft, setDraft] = useState<Caregiver | null>(null)
@@ -69,7 +72,7 @@ export function CaregiverManagement({ caregivers, patients, onSave }: {
   }
 
   return <>
-    <PageHeader title="Caregivers" description="Create, edit, and manage caregiver accounts." />
+    <PageHeader title={tr("Caregivers")} description="Create, edit, and manage caregiver accounts." />
     <div className="toolbar">
       <label>Search caregivers<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or email" /></label>
       <label>Account status<select value={filter} onChange={event => setFilter(event.target.value)}>
@@ -86,7 +89,7 @@ export function CaregiverManagement({ caregivers, patients, onSave }: {
           <input name="password" type="password" autoComplete="new-password" required={!draft.id} minLength={12} maxLength={72} />
         </label>
         {error && <p role="alert" className="form-error">{error}</p>}
-        <div className="action-row"><button className="button">Save caregiver</button><button type="button" className="button button-secondary" onClick={() => setDraft(null)}>Cancel</button></div>
+        <div className="action-row"><button className="button">Save caregiver</button><button type="button" className="button button-secondary" onClick={() => setDraft(null)}>{tr("Cancel")}</button></div>
       </form>
     </Card>}
     <p role="status" className="feedback">{status}</p>
@@ -97,7 +100,7 @@ export function CaregiverManagement({ caregivers, patients, onSave }: {
           <div><h3>{person.name}</h3><p>{person.email}</p><p>{patients.filter(patient => patient.caregiverId === person.id).length} assigned</p></div>
           <Badge tone={person.active ? 'sage' : 'sand'}>{person.active ? 'Active' : 'Inactive'}</Badge>
           <div className="action-row">
-            <button type="button" className="button button-secondary" aria-label={`Edit ${person.name}`} onClick={() => openForm(person)}>Edit</button>
+            <button type="button" className="button button-secondary" aria-label={`Edit ${person.name}`} onClick={() => openForm(person)}>{tr("Edit")}</button>
             <button type="button" className="button button-secondary" aria-label={`${person.active ? 'Deactivate' : 'Activate'} ${person.name}`} onClick={() => toggle(person)}>{person.active ? 'Deactivate' : 'Activate'}</button>
           </div>
         </li>)}
@@ -111,6 +114,7 @@ export function PatientManagement({ caregivers, patients, onAssign }: {
   patients: DemoPatient[]
   onAssign: (id: string, caregiverId: string) => Promise<boolean>
 }) {
+  const { t: tr } = useLanguage()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const search = query.trim().toLowerCase()
@@ -123,7 +127,7 @@ export function PatientManagement({ caregivers, patients, onAssign }: {
   }
 
   return <>
-    <PageHeader title="Patients" description="Search patients and update their caregiver assignments." />
+    <PageHeader title={tr("Patients")} description="Search patients and update their caregiver assignments." />
     <div className="toolbar"><label>Search patients<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or city" /></label></div>
     <p role="status" className="feedback">{status}</p>
     <Card className="panel">

@@ -1,3 +1,4 @@
+import { useLanguage } from './i18n'
 import { ConnectedSchedule } from './live-schedule'
 import { usePatientLanguage } from './patient-language'
 import { VoicePreview } from './patient-voice'
@@ -18,6 +19,7 @@ function EntryForm({ entry, kind, onSave, onCancel, connected }: {
   onSave: (entry: ScheduleEntry) => Promise<void>
   onCancel: () => void
 }) {
+  const { t: tr } = useLanguage()
   const [frequency, setFrequency] = useState<Recurrence['kind']>(entry?.recurrence.kind ?? 'daily')
   const [error, setError] = useState('')
   const reminder = kind === 'reminders'
@@ -94,7 +96,7 @@ function EntryForm({ entry, kind, onSave, onCancel, connected }: {
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="action-row">
         <button className="button">{connected ? 'Save changes' : 'Save demo changes'}</button>
-        <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
+        <button type="button" className="button button-secondary" onClick={onCancel}>{tr("Cancel")}</button>
       </div>
     </form>
   </Card>
@@ -113,6 +115,7 @@ function ScheduleManager({ entries, kind, timeZone, onChange, connected }: {
   connected: boolean
   onChange: (entries: ScheduleEntry[]) => Promise<boolean>
 }) {
+  const { t: tr } = useLanguage()
   const [editor, setEditor] = useState<{ entry?: ScheduleEntry } | null>(null)
   const [removal, setRemoval] = useState<ScheduleEntry | null>(null)
   const [filter, setFilter] = useState('all')
@@ -165,12 +168,12 @@ function ScheduleManager({ entries, kind, timeZone, onChange, connected }: {
           </div>
           <Badge tone={entry.enabled ? 'sage' : 'sand'}>{entry.enabled ? 'Enabled' : 'Disabled'}</Badge>
           <div className="action-row">
-            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Edit ${entry.title}`} onClick={() => setEditor({ entry })}>Edit</button>
+            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Edit ${entry.title}`} onClick={() => setEditor({ entry })}>{tr("Edit")}</button>
             <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`${entry.enabled ? 'Disable' : 'Enable'} ${entry.title}`} onClick={async () => {
               if (!await onChange(entries.map(item => item.id === entry.id ? { ...item, enabled: !item.enabled } : item))) return
               setStatus(`${entry.title} ${entry.enabled ? 'disabled' : 'enabled'}.`)
             }}>{entry.enabled ? 'Disable' : 'Enable'}</button>
-            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Remove ${entry.title}`} onClick={() => setRemoval(entry)}>Remove</button>
+            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Remove ${entry.title}`} onClick={() => setRemoval(entry)}>{tr("Remove")}</button>
           </div>
         </li>)}
       </RecordList>

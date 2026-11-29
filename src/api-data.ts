@@ -6,7 +6,7 @@ import type { PatientSchedule, ScheduleEntry } from './schedule-data'
 import type { Story, StoryLibrary } from './story-data'
 
 type ApiPatient = Omit<DemoPatient, 'caregiverId' | 'age'> & { caregiverIds?: string[]; age: number | null }
-export type StaffSession = Caregiver & { role: 'admin' | 'caregiver' }
+export type StaffSession = Caregiver & { role: 'admin' | 'caregiver'; interfaceLanguage?: string | null }
 type ApiStory = Story & { enabled: boolean }
 type StoryPreferences = Omit<StoryLibrary, 'custom' | 'samples' | 'history'>
 export type CatalogEntry = { id: string; name: string; description: string; enabled: boolean }

@@ -26,12 +26,21 @@ const scheduleQuery = tool('read_schedule', 'Read actual daily schedule. For exa
 }, ['day'])
 
 export const confirmationTool = tool('decide_confirmation', 'Confirm only when the user explicitly agrees to the pending operation. Cancel if the user declines. Select revise if they ask to change it.', { decision: enumeration(['confirm', 'cancel', 'revise']) }, ['decision'])
+export const interfaceLanguageTool = tool('change_interface_language', 'Switch the application voice and interface language for this visit and later visits. Use set_profile if explicitly changing a stored patient profile preference.', { language: enumeration(languages) }, ['language'])
 const navigation = [
-  tool('change_interface_language', 'Switch the application voice and interface language for this visit and later visits. Use set_profile if explicitly changing a stored patient profile preference.', { language: enumeration(languages) }, ['language']),
+  tool('speech_control', 'Control the previous spoken response. Use repeat for explain again and continue, slower for a request to speak slowly, stop for stopping speech.', { action: enumeration(['repeat', 'slower', 'stop']) }, ['action']),
+  interfaceLanguageTool,
   tool('go_back', 'Return to the previous section within this workspace.', {}),
 ]
 
 const patient = [
+  tool('family_memory', 'When someone misses a relative, offer to show their saved photographs without opening the gallery yet. For show her/his photos use recent without inventing a name. Use an English relationship key, or the exact spoken name if explicitly provided.', {
+    mode: enumeration(['offer', 'show']), name: str,
+    relationship: enumeration(['daughter', 'son', 'mother', 'father', 'sister', 'brother', 'spouse', 'granddaughter', 'grandson']), recent: flag,
+  }, ['mode']),
+  tool('support', 'Respond warmly to a feeling without inventing facts or providing medical advice.', {
+    feeling: enumeration(['sad', 'happy', 'unsure']),
+  }, ['feeling']),
   ...navigation,
   scheduleQuery,
   tool('open_page', 'Open a patient section. Use home to stop or leave an activity.', { page: enumeration(patientPages) }, ['page']),

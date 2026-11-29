@@ -1,3 +1,10 @@
+import '@fontsource/noto-sans-bengali/bengali-400.css'
+import '@fontsource/noto-sans-devanagari/devanagari-400.css'
+import '@fontsource/noto-sans-kannada/kannada-400.css'
+import '@fontsource/noto-sans-malayalam/malayalam-400.css'
+import '@fontsource/noto-sans-telugu/telugu-400.css'
+import '@fontsource/noto-sans-tamil/tamil-400.css'
+import { useLanguage } from './i18n'
 import { VoiceEntry } from './voice-entry'
 import { CaregiverAgent, PatientAgent } from './agent'
 import { StaffGate, StaffLogin, useStaffSession } from './staff-auth'
@@ -47,28 +54,29 @@ const roles = {
 
 
 function Landing({ onLogin }: { onLogin: ReturnType<typeof useStaffSession>['acceptVoiceLogin'] }) {
+  const { t } = useLanguage()
   return <>
-    <header className="site-header"><div className="container header-row"><Brand /><a href="#experiences">Explore the experiences</a></div></header>
+    <header className="site-header"><div className="container header-row"><Brand /><a href="#experiences">{t('Explore the experiences')}</a></div></header>
     <main className="container">
       <section className="hero">
         <div className="hero-copy">
-          <Badge>A voice-first companion</Badge>
-          <h1>A familiar voice.<br /><em>A little closer.</em></h1>
-          <p>SmaranSaathi is designed to help older adults feel connected to the people, memories, and routines that make a day feel like home.</p>
+          <Badge>{t('A voice-first companion')}</Badge>
+          <h1>{t('A familiar voice.')}<br /><em>{t('A little closer.')}</em></h1>
+          <p>{t('SmaranSaathi is designed to help older adults feel connected to the people, memories, and routines that make a day feel like home.')}</p>
           <ButtonLink to="/patient">Try the patient demo</ButtonLink>
         </div>
         <img className="hero-photo" src="/companion.webp" alt="An older woman enjoying a cup of tea at home" />
       </section>
       <VoiceEntry onLogin={onLogin} />
       <section id="experiences" className="experiences" aria-labelledby="experiences-heading">
-        <h2 id="experiences-heading">Choose your experience</h2>
+        <h2 id="experiences-heading">{t('Choose your experience')}</h2>
         <div className="role-grid">
           {Object.entries(roles).map(([key, role]) => (
             <Card className="role-card" key={key}>
               <span className={`role-mark ${role.tone}`} aria-hidden="true">{role.symbol}</span>
-              <h3>{role.name}</h3>
-              <p>{role.description}</p>
-              <ButtonLink to={key === 'patient' ? '/patient' : `/${key}/login`} secondary>Open {role.name}</ButtonLink>
+              <h3>{t(role.name)}</h3>
+              <p>{t(role.description)}</p>
+              <ButtonLink to={key === 'patient' ? '/patient' : `/${key}/login`} secondary>{t(`Open ${role.name}`)}</ButtonLink>
             </Card>
           ))}
         </div>
@@ -119,10 +127,13 @@ const connectedDemoPatientId = '20000000-0000-4000-8000-000000000001'
 
 function App() {
   const session = useStaffSession()
+  const { locale } = useLanguage()
+  useEffect(() => { document.documentElement.lang = locale }, [locale])
   return <AppRoutes key={session.user?.id ?? 'guest'} session={session} />
 }
 
 function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> }) {
+  const { t } = useLanguage()
   const api = useApiData(session.user, session.expire)
   const [activityHistory, setActivityHistory] = useState<Record<string, ActivityPlay[]>>({})
   const [storyHistory, setStoryHistory] = useState<Record<string, StoryLibrary['history']>>({})
@@ -155,7 +166,7 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
   const page = useRef<HTMLDivElement>(null)
 
   const storyTitle = libraryStories(patientLibrary).find(story => route === `/patient/stories/${story.id}`)?.title
-  const title = titles[route] ?? storyTitle
+  const title = titles[route] ? t(titles[route]) : storyTitle
 
   useEffect(() => {
     document.title = title ? `${title} | SmaranSaathi` : 'SmaranSaathi'

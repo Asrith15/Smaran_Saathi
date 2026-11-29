@@ -1,3 +1,4 @@
+import { useLanguage } from './i18n'
 import { LiveStory } from './live-story'
 import { usePatientVoice } from './voice-client'
 import { usePatientLanguage } from './patient-language'
@@ -33,6 +34,7 @@ function StoryForm({ story, onSave, onCancel, connected }: {
   onSave: (story: Story) => Promise<void>
   onCancel: () => void
 }) {
+  const { t: tr } = useLanguage()
   const [error, setError] = useState('')
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -56,7 +58,7 @@ function StoryForm({ story, onSave, onCancel, connected }: {
       <div className="profile-fields">
         <label>Title<input name="title" autoFocus required maxLength={120} defaultValue={story?.title} /></label>
         <label>Estimated duration (minutes)<input name="minutes" type="number" min={1} max={60} step={1} required defaultValue={story?.minutes ?? 3} /></label>
-        <div className="profile-field"><label htmlFor="story-language">Language</label>
+        <div className="profile-field"><label htmlFor="story-language">{tr("Language")}</label>
           <select id="story-language" name="language" defaultValue={story?.language ?? 'English'}>{languages.map(language => <option key={language}>{language}</option>)}</select>
         </div>
         <div className="profile-field"><label htmlFor="story-category">Category</label>
@@ -71,13 +73,14 @@ function StoryForm({ story, onSave, onCancel, connected }: {
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="action-row">
         <button className="button">{connected ? 'Save story' : 'Save demo story'}</button>
-        <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
+        <button type="button" className="button button-secondary" onClick={onCancel}>{tr("Cancel")}</button>
       </div>
     </form>
   </Card>
 }
 
 function LibraryManager({ library, onChange, connected }: { library: StoryLibrary; onChange: (library: StoryLibrary) => Promise<boolean>; connected: boolean }) {
+  const { t: tr } = useLanguage()
   const [query, setQuery] = useState('')
   const [language, setLanguage] = useState('')
   const [category, setCategory] = useState('')
@@ -142,8 +145,8 @@ function LibraryManager({ library, onChange, connected }: { library: StoryLibrar
               onChange={() => onChange({ ...library, favorites: toggleValue(library.favorites, story.id) })} /> Favorite</label>
           </div>
           {!story.sample && <div className="action-row">
-            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Edit ${story.title}`} onClick={() => setEditor({ story })}>Edit</button>
-            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Remove ${story.title}`} onClick={() => setRemoval(story)}>Remove</button>
+            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Edit ${story.title}`} onClick={() => setEditor({ story })}>{tr("Edit")}</button>
+            <button className="button button-secondary schedule-action" type="button" disabled={locked} aria-label={`Remove ${story.title}`} onClick={() => setRemoval(story)}>{tr("Remove")}</button>
           </div>}
         </li>)}
       </RecordList>
@@ -180,10 +183,11 @@ export function CaregiverStories({ patients, libraries, onChange, connected }: {
   connected: boolean
   onChange: (id: string, library: StoryLibrary) => Promise<boolean>
 }) {
+  const { t: tr } = useLanguage()
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
   return <>
-    <PageHeader title="Stories" description="Manage stories and listening preferences for an assigned patient." />
+    <PageHeader title={tr("Stories")} description="Manage stories and listening preferences for an assigned patient." />
     {patient ? <>
       <div className="toolbar"><div className="field">
         <label htmlFor="story-patient">Patient</label>

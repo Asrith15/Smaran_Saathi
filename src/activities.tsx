@@ -1,3 +1,4 @@
+import { useLanguage } from './i18n'
 import { LiveActivity } from './live-activities'
 import { usePatientVoice } from './voice-client'
 import type { CatalogEntry } from './api-data'
@@ -30,12 +31,13 @@ export function CaregiverActivities({ patients, settings, history, catalog, onCh
   catalog?: CatalogEntry[]
   onChange: (patientId: string, settings: ActivitySettings) => void
 }) {
+  const { t: tr } = useLanguage()
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
   const preferences = patient ? settings[patient.id] ?? defaultActivitySettings : defaultActivitySettings
 
   return <>
-    <PageHeader title="Activities & Games" description="Choose which activities an assigned patient can open and what topics to offer first." />
+    <PageHeader title={tr("Activities & Games")} description="Choose which activities an assigned patient can open and what topics to offer first." />
     {patient ? <>
       <div className="toolbar"><div className="field">
         <label htmlFor="activity-patient">Patient</label>

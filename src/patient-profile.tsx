@@ -1,3 +1,4 @@
+import { useLanguage } from './i18n'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { defaultPreferences, languages, type DemoPatient, type EmergencyContact } from './demo'
@@ -54,6 +55,7 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
   onCancel: () => void
   onReset: () => void
 }) {
+  const { t: tr } = useLanguage()
   const prefs = patient.profile ?? defaultPreferences
   const [error, setError] = useState('')
   const [primary, setPrimary] = useState(prefs.primaryLanguage)
@@ -137,9 +139,9 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
         <fieldset className="profile-wide">
           <legend>Emergency contacts (up to 5)</legend>
           {contacts.map((contact, index) => <div className="emergency-contact" key={index}>
-            <label>Name <input value={contact.name} maxLength={100} onChange={event => setContacts(current =>
+            <label>{tr("Name")}<input value={contact.name} maxLength={100} onChange={event => setContacts(current =>
               current.map((entry, row) => row === index ? { ...entry, name: event.target.value } : entry))} /></label>
-            <label>Relationship <input value={contact.relationship} maxLength={100} onChange={event => setContacts(current =>
+            <label>{tr("Relationship")}<input value={contact.relationship} maxLength={100} onChange={event => setContacts(current =>
               current.map((entry, row) => row === index ? { ...entry, relationship: event.target.value } : entry))} /></label>
             <label>Phone <input type="tel" value={contact.phone} maxLength={32} onChange={event => setContacts(current =>
               current.map((entry, row) => row === index ? { ...entry, phone: event.target.value } : entry))} /></label>
@@ -222,7 +224,7 @@ function ProfileForm({ patient, onSave, onCancel, onReset, connected }: {
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="action-row">
       <button className="button">{connected ? 'Save profile' : 'Save demo changes'}</button>
-      <button type="button" className="button button-secondary" onClick={onCancel}>Cancel</button>
+      <button type="button" className="button button-secondary" onClick={onCancel}>{tr("Cancel")}</button>
       <button type="reset" className="button button-secondary">Reset form</button>
     </div>
   </form>
@@ -258,11 +260,12 @@ function PatientRecord({ patient, onSave, connected }: { patient: DemoPatient; c
 }
 
 export function PatientProfile({ patients, onSave, connected }: { patients: DemoPatient[]; connected: boolean; onSave: (patient: DemoPatient) => Promise<boolean> }) {
+  const { t: tr } = useLanguage()
   const [params, setParams] = useSearchParams()
   const patient = patients.find(entry => entry.id === params.get('patient')) ?? patients[0]
 
   return <>
-    <PageHeader title="Patient Profile" description="Review personal details, communication preferences, and accessibility settings for your assigned patients." />
+    <PageHeader title={tr("Patient Profile")} description="Review personal details, communication preferences, and accessibility settings for your assigned patients." />
     {patient ? <>
       <div className="toolbar">
         <div className="field">

@@ -1,21 +1,13 @@
+import { useLanguage } from './i18n'
 import { voiceLabel } from './voice-labels'
-import { savedLanguage, saveLanguage } from './spoken-guidance'
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { languageChoices, saveLanguage } from './spoken-guidance'
+import { VoiceEntry } from './voice-entry'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { languages } from './demo'
 import { ButtonLink, Card } from './ui'
 
 type Language = typeof languages[number]
-export const languageChoices: { language: Language; native: string; tag: string }[] = [
-  { language: 'Tamil', native: 'தமிழ்', tag: 'ta' },
-  { language: 'English', native: 'English', tag: 'en' },
-  { language: 'Hindi', native: 'हिन्दी', tag: 'hi' },
-  { language: 'Telugu', native: 'తెలుగు', tag: 'te' },
-  { language: 'Kannada', native: 'ಕನ್ನಡ', tag: 'kn' },
-  { language: 'Bengali', native: 'বাংলা', tag: 'bn' },
-  { language: 'Malayalam', native: 'മലയാളം', tag: 'ml' },
-]
-
 const tamil: Record<string, string> = {
   'Change language': 'மொழியை மாற்றுங்கள்', 'Patient home': 'நோயாளர் முகப்பு',
   'Hello, friend.': 'வணக்கம், நண்பரே.', 'This is the SmaranSaathi demo.': 'இது ஸ்மரணசாதியின் மாதிரிப் பதிப்பு.',
@@ -80,11 +72,9 @@ const tamil: Record<string, string> = {
   'Hear my schedule': 'என் அட்டவணையைக் கேளுங்கள்',
 }
 
-const PatientLanguage = createContext<Language>('English')
-
 export function usePatientLanguage() {
-  const language = useContext(PatientLanguage)
-  return { language, t: (text: string) => language === 'Tamil' ? tamil[text] ?? voiceLabel(language, text) : voiceLabel(language, text) }
+  const locale = useLanguage()
+  return { ...locale, t: (text: string) => locale.language === 'Tamil' ? tamil[text] ?? locale.t(text) : locale.t(text) }
 }
 
 export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
@@ -93,30 +83,21 @@ export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
   reducedMotion?: boolean
   agent?: ReactNode
 }) {
-  const [language, setLanguage] = useState<Language | undefined>(savedLanguage)
+  const { selected: language, t } = usePatientLanguage()
   const [choosing, setChoosing] = useState(false)
-  useEffect(() => {
-    function update(event: Event) {
-      const value = (event as CustomEvent<Language>).detail
-      if (languages.includes(value)) { setLanguage(value); setChoosing(false) }
-    }
-    window.addEventListener('smaran-language', update)
-    return () => window.removeEventListener('smaran-language', update)
-  }, [])
+  useEffect(() => setChoosing(false), [language])
   const { pathname } = useLocation()
   const home = pathname.replace(/\/+$/, '') === '/patient'
-  const t = (text: string) => language === 'Tamil' ? tamil[text] ?? text : text
 
   function choose(value: Language) {
     saveLanguage(value)
-    setLanguage(value)
     setChoosing(false)
   }
 
   if (!language || choosing) return <main className="container patient-language-picker">
     <Card>
-      <h1>Choose your language</h1>
-      <p lang="ta">உங்கள் மொழியைத் தேர்ந்தெடுங்கள்</p>
+      <h1>{t('Choose your language')}</h1>
+      <VoiceEntry languageOnly />
       <div className="patient-language-grid">{languageChoices.map(({ language: option, native, tag }) =>
         <button key={option} type="button" className="button button-secondary" onClick={() => choose(option)}>
           <strong lang={tag}>{native}</strong>{native !== option && <span>{option}</span>}
@@ -126,7 +107,7 @@ export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
     </Card>
   </main>
 
-  return <PatientLanguage.Provider value={language}>
+  return <>
     <div className="patient-layout" data-reduced-motion={reducedMotion || undefined}>
       <nav className="container patient-language-bar" aria-label="Patient navigation">
         {!home && <ButtonLink to="/patient" secondary>{t('Patient home')}</ButtonLink>}
@@ -134,18 +115,18 @@ export function PatientLayout({ availability, onRetry, reducedMotion, agent }: {
           {t('Change language')} · <span lang={languageChoices.find(choice => choice.language === language)?.tag}>{languageChoices.find(choice => choice.language === language)?.native}</span>
         </button>
       </nav>
-      {language !== 'English' && <p className="container patient-language-note" lang="en">
-        {language === 'Tamil' ? 'Some demo content is available in English.' : 'Demo controls and untranslated content are shown in English.'}
+      {language !== 'English' && <p className="container patient-language-note">
+        {t('The app preserves names and saved content in their original language.')}
       </p>}
       {!availability && agent}
       {availability ? <main className="container patient-family">
         <Card className="patient-voice-stack">
-          {availability === 'loading' ? <p role="status">Getting things ready…</p>
+          {availability === 'loading' ? <p role="status">{t('Getting things ready…')}</p>
             : <><p role="alert">Things are taking a little longer. You can try again when you’re ready.</p>
               <button className="button" type="button" onClick={onRetry}>Try again</button></>}
           <ButtonLink to="/" secondary>{t('Back to home')}</ButtonLink>
         </Card>
       </main> : <Outlet />}
     </div>
-  </PatientLanguage.Provider>
+  </>
 }
