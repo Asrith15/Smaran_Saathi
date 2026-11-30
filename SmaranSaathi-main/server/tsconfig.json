@@ -12,8 +12,8 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "skipDefaultLibCheck": true,
-    "noEmitOnError": false,
-    "suppressImplicitAnyIndexErrors": false
+    "noEmitOnError": false
   },
   "include": ["*.ts"]
 }
+

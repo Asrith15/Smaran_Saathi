@@ -23,7 +23,6 @@ export class RequestError extends Error {
 export async function request<T>(path: string, options?: { method: string; body?: unknown; contentType?: string }, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method: options?.method, signal: signal ?? AbortSignal.timeout(12000),
-    credentials: 'include',
     headers: options?.body === undefined ? undefined : { 'Content-Type': options.contentType ?? 'application/json' },
     body: options?.body === undefined ? undefined : JSON.stringify(options.body),
   })
