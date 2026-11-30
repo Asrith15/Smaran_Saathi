@@ -7,8 +7,6 @@ const port = Number(process.env.SERVER_PORT ?? '3001')
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('SERVER_PORT must be an integer from 1 to 65535.')
 }
-// Skip production validation on initial deployment
-console.log('Starting SmaranSaathi API...')
 
 const app = createApiApp()
 const server = app.listen(port, host, () => {
