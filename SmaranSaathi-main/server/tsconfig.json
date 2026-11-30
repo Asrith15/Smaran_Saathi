@@ -7,9 +7,12 @@
     "outDir": "dist",
     "rewriteRelativeImportExtensions": true,
     "strict": false,
-    "skipLibCheck": true,
     "noImplicitAny": false,
-    "strictNullChecks": false
+    "skipLibCheck": true,
+    "suppressImplicitAnyIndexErrors": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "skipDefaultLibCheck": true
   },
   "include": ["*.ts"]
 }
