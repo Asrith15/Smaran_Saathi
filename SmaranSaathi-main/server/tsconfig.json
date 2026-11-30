@@ -9,11 +9,11 @@
     "strict": false,
     "noImplicitAny": false,
     "skipLibCheck": true,
-    "suppressImplicitAnyIndexErrors": true,
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
     "skipDefaultLibCheck": true,
-    "noEmitOnError": false
+    "noEmitOnError": false,
+    "suppressImplicitAnyIndexErrors": false
   },
   "include": ["*.ts"]
 }
