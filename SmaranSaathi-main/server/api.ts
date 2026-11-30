@@ -26,12 +26,10 @@ api.use((_req, res, next) => {
     res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
     res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   }
+  if (_req.method === 'OPTIONS') {
+    return res.sendStatus(200)
+  }
   next()
-})
-
-// Handle CORS preflight
-api.options('*', (_req, res) => {
-  res.sendStatus(200)
 })
 
 api.use(verifyOrigin)
