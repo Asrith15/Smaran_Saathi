@@ -437,7 +437,10 @@ test('patient routes reject other roles and unassigned caregivers before reading
   const caregiverId = '10000000-0000-4000-8000-000000000002'
   let role = 'admin'
   const query = t.mock.method(database, 'query', async (sql: string, params: unknown[]) => {
-    if (sql.includes('FROM staff_sessions')) return { rows: [{ id: caregiverId, role }] }
+    if (sql.includes('FROM staff_sessions')) {
+      assert.match(sql, /u\.role='caregiver'/)
+      return { rows: role === 'caregiver' ? [{ id: caregiverId, role }] : [] }
+    }
     assert.match(sql, /caregiver_patient_assignments/)
     assert.deepEqual(params, [patientId, caregiverId])
     return { rows: [] }
@@ -448,7 +451,7 @@ test('patient routes reject other roles and unassigned caregivers before reading
   const cookie = `${cookieName}=${'a'.repeat(64)}`
   assert.equal((await fetch(path)).status, 401)
   assert.equal(query.mock.callCount(), 0)
-  assert.equal((await fetch(path, { headers: { Cookie: cookie } })).status, 403)
+  assert.equal((await fetch(path, { headers: { Cookie: cookie } })).status, 401)
   assert.equal(query.mock.callCount(), 1)
 
   role = 'caregiver'

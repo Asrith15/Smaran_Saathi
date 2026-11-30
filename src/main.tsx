@@ -13,8 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
-import { AdminOverview, CaregiverManagement, PatientManagement, SystemStatus, adminSections } from './admin'
-import { CaregiverAccount, CaregiverOverview, caregiverSections } from './caregiver'
+import { CaregiverAccount, CaregiverOverview, PatientManagement, caregiverSections } from './caregiver'
 import { demoPatientId, demoPatients } from './demo'
 import { CaregiverFamily, PatientFamily } from './family'
 import { demoFamilies, emptyFamily } from './family-data'
@@ -32,12 +31,6 @@ import '@fontsource-variable/nunito'
 import './styles.css'
 
 const roles = {
-  admin: {
-    name: 'Admin',
-    tone: 'lavender',
-    symbol: '▤',
-    description: 'Manage caretaker accounts, patient assignments, and system settings.',
-  },
   caregiver: {
     name: 'Caregiver',
     tone: 'sand',
@@ -108,8 +101,6 @@ function Patient() {
 
 const titles: Record<string, string> = {
   '/': 'A voice-first companion',
-  '/admin/login': 'Admin login',
-  '/admin': 'Admin workspace',
   '/caregiver/login': 'Caregiver login',
   '/caregiver': 'Caregiver workspace',
   '/patient': 'Patient demo',
@@ -119,7 +110,6 @@ const titles: Record<string, string> = {
   '/patient/activities': 'Activities',
   '/patient/stories': 'Stories',
   ...Object.fromEntries(activities.map(activity => [`/patient/activities/${activity.id}`, activity.name])),
-  ...Object.fromEntries(adminSections.map(section => [`/admin/${section.path}`, section.title])),
   ...Object.fromEntries(caregiverSections.map(section => [`/caregiver/${section.path}`, section.title])),
 }
 
@@ -139,7 +129,6 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
   const [storyHistory, setStoryHistory] = useState<Record<string, StoryLibrary['history']>>({})
   const data = api.state.mode === 'api' ? api.state.data : undefined
   const patients = data?.patients ?? []
-  const caregivers = data?.caregivers ?? []
   const isCaregiver = session.user?.role === 'caregiver'
   const connectedPatient = isCaregiver ? patients.find(patient => patient.id === connectedDemoPatientId) ?? patients[0] : undefined
   const patientId = connectedPatient?.id ?? demoPatientId
@@ -188,19 +177,13 @@ function AppRoutes({ session }: { session: ReturnType<typeof useStaffSession> })
   return <div ref={page} tabIndex={-1} className="app">
     <Routes>
       <Route path="/" element={<Landing onLogin={session.acceptVoiceLogin} />} />
-      <Route path="/admin/login" element={<StaffLogin role="admin" session={session} />} />
-      <Route path="/admin" element={<StaffGate role="admin" session={session}><Workspace role="admin" sections={adminSections} {...workspaceProps} /></StaffGate>}>
-        <Route index element={<AdminOverview caregivers={caregivers} patients={patients} />} />
-        <Route path="caregivers" element={<CaregiverManagement caregivers={caregivers} patients={patients} onSave={api.saveCaregiver} />} />
-        <Route path="patients" element={<PatientManagement caregivers={caregivers} patients={patients} onAssign={api.assignCaregiver} />} />
-        <Route path="system-status" element={<SystemStatus />} />
-      </Route>
-      <Route path="/caregiver/login" element={<StaffLogin role="caregiver" session={session} />} />
+      <Route path="/caregiver/login" element={<StaffLogin session={session} />} />
       <Route path="/caregiver" element={<StaffGate role="caregiver" session={session}>
         <Workspace role="caregiver" sections={caregiverSections} {...workspaceProps}
           agent={<CaregiverAgent patients={patients} refresh={api.refreshPatient} expire={session.expire} signOut={session.signOut} />} />
       </StaffGate>}>
         <Route index element={<CaregiverOverview caregiver={data?.caregiverProfile ?? session.user ?? undefined} patients={patients} />} />
+        <Route path="patients" element={<PatientManagement patients={patients} onCreate={api.createPatient} />} />
         <Route path="profile" element={<PatientProfile patients={patients} connected onSave={api.saveProfile} />} />
         <Route path="family" element={<CaregiverFamily patients={patients} families={caregiverFamilies} connected onChange={api.saveFamily} />} />
         {(['routines', 'reminders'] as const).map(kind => <Route key={kind} path={kind}

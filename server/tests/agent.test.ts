@@ -259,7 +259,6 @@ test('shared interface keys are complete and unique for every authored locale', 
     for (const key of [
       "Get today's patient update", 'The agent is temporarily unavailable.', 'Completed activities',
       'Routines marked complete', 'Routines not marked complete', 'Upcoming routines', 'Routine progress', 'Mark as done',
-      'This test only checks microphone capture; agent voice also requires a server-side SARVAM_API_KEY.',
     ]) {
       assert.notEqual(interfaceText(language, key), key, `${language}: ${key}`)
     }

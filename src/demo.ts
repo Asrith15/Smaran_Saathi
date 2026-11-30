@@ -4,7 +4,7 @@ export type Caregiver = {
 }
 export type EmergencyContact = { name: string; relationship: string; phone: string; email?: string }
 export type DemoPatient = {
-  id: string; name: string; age?: number; city: string; caregiverId: string; profile?: PatientPreferences
+  id: string; name: string; age?: number; city: string; profile?: PatientPreferences
   dateOfBirth?: string | null; phone?: string; email?: string; address?: string
   emergencyContacts?: EmergencyContact[]; imageVersion?: string | null; imageUrl?: string; version?: number
   photo?: File | null; removeImage?: boolean
@@ -41,14 +41,7 @@ export const defaultPreferences: PatientPreferences = {
   reducedAnimation: false, highContrast: false,
 }
 
-export const demoCaregiverId = 'ananya'
 export const demoPatientId = 'meenakshi'
-
-export const demoCaregivers: Caregiver[] = [
-  { id: demoCaregiverId, name: 'Ananya Rao', email: 'ananya@example.com', active: true },
-  { id: 'rohan', name: 'Rohan Mehta', email: 'rohan@example.com', active: true },
-  { id: 'meera', name: 'Meera Iyer', email: 'meera@example.com', active: false },
-]
 
 export const demoPatients: DemoPatient[] = [
   {
@@ -56,7 +49,6 @@ export const demoPatients: DemoPatient[] = [
     name: 'Meenakshi Subramanian',
     age: 72,
     city: 'Chennai, India',
-    caregiverId: demoCaregiverId,
     profile: {
       ...defaultPreferences,
       preferredName: 'Meena Paati',
@@ -74,7 +66,4 @@ export const demoPatients: DemoPatient[] = [
       reducedAnimation: true,
     },
   },
-  { id: 'savitri', name: 'Savitri Devi', age: 81, city: 'Mysuru', caregiverId: demoCaregiverId },
-  { id: 'arun', name: 'Arun Mehta', age: 76, city: 'Pune', caregiverId: 'rohan' },
-  { id: 'kamala', name: 'Kamala Iyer', age: 79, city: 'Chennai', caregiverId: '' },
 ]

@@ -10,7 +10,7 @@ import { ApiError, choice, invalid, languages, object, text } from './api-valida
 import { database } from './database.ts'
 
 export type Staff = { interfaceLanguage?: string | null;
-  id: string; name: string; email: string; role: 'admin' | 'caregiver'; active: boolean
+  id: string; name: string; email: string; role: 'caregiver'; active: boolean
   phone?: string; address?: string; imageVersion?: string | null; version?: number
 }
 const lifetime = 8 * 60 * 60 * 1000
@@ -48,7 +48,7 @@ async function currentStaff(req: Request) {
     SELECT u.id, u.name, u.email, u.role, u.active, u.phone, u.address,
       u.image_version AS "imageVersion", u.profile_version AS version, u.interface_language AS "interfaceLanguage" FROM staff_sessions s
     JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active
+    WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active AND u.role='caregiver'
   `, [token])
   return user ?? null
 }
@@ -80,7 +80,6 @@ auth.get('/demo-credentials', (_req, res) => {
   res.json({
     data: {
       enabled: true,
-      admin: { email: 'admin@smaransaathi.demo', password: process.env.AUTH_DEMO_ADMIN_PASSWORD ?? 'Admin@123' },
       caregiver: { email: 'caregiver@smaransaathi.demo', password: process.env.AUTH_LOCAL_EVALUATOR_PASSWORD || process.env.AUTH_DEMO_CAREGIVER_PASSWORD || 'Caregiver@123' },
     },
   })
@@ -97,17 +96,17 @@ const limitLogin = rateLimit({
 async function login(req: Request, res: Response, input: unknown, expectedId?: string, language?: string) {
   const message = 'Email or password is incorrect for this workspace.'
   const body = object(input)
+  if (body.role !== undefined && body.role !== 'caregiver') invalid('role')
   if (typeof body.email !== 'string' || body.email.length > 254 ||
       typeof body.password !== 'string' || !body.password || Buffer.byteLength(body.password) > 72) {
     throw new ApiError(401, message)
   }
-  if (!localEvaluation && ['admin@smaransaathi.demo', 'caregiver@smaransaathi.demo'].includes(body.email.trim().toLowerCase())) {
+  if (!localEvaluation && body.email.trim().toLowerCase() === 'caregiver@smaransaathi.demo') {
     throw new ApiError(401, message)
   }
-  const role = choice(body, 'role', ['admin', 'caregiver'])
   const { rows: [user] } = await database.query<Staff & { password_hash: string | null }>(
-    'SELECT id, name, email, role, active, phone, address, image_version AS "imageVersion", profile_version AS version, interface_language AS "interfaceLanguage", password_hash FROM users WHERE lower(email)=$1 AND role=$2',
-    [body.email.trim().toLowerCase(), role],
+    "SELECT id, name, email, role, active, phone, address, image_version AS \"imageVersion\", profile_version AS version, interface_language AS \"interfaceLanguage\", password_hash FROM users WHERE lower(email)=$1 AND role='caregiver'",
+    [body.email.trim().toLowerCase()],
   )
   const valid = await compare(body.password, user?.password_hash ?? await dummyHash)
   if (!valid || !user?.active || !user.password_hash || (expectedId && user.id !== expectedId)) throw new ApiError(401, message)
@@ -116,7 +115,7 @@ async function login(req: Request, res: Response, input: unknown, expectedId?: s
 }
 
 async function issueSession(req: Request, res: Response, user: Staff & { password_hash: string | null }, language?: string) {
-  if (!localEvaluation && ['admin@smaransaathi.demo', 'caregiver@smaransaathi.demo'].includes(user.email.toLowerCase())) {
+  if (!localEvaluation && user.email.toLowerCase() === 'caregiver@smaransaathi.demo') {
     throw new ApiError(401, 'The demo account is unavailable.')
   }
   const token = randomBytes(32).toString('hex')
@@ -154,10 +153,10 @@ function evaluationPassword(req: Request) {
 
 const entryTool: AgentTool = {
   name: 'open_experience',
-  description: 'Select a spoken language or open the role or local caregiver demo the user explicitly requests. Omit unspecified fields.',
+  description: 'Select a spoken language or open the caregiver login or local caregiver demo the user explicitly requests. Omit unspecified fields.',
   parametersJsonSchema: {
     type: 'object', additionalProperties: false,
-    properties: { language: { type: 'string', enum: languages }, destination: { type: 'string', enum: ['caregiver', 'patient', 'admin', 'demo'] } },
+    properties: { language: { type: 'string', enum: languages }, destination: { type: 'string', enum: ['caregiver', 'patient', 'demo'] } },
   },
 }
 auth.post('/local-evaluation', (req, res) => {
@@ -179,7 +178,7 @@ auth.post('/local-evaluation/voice', limitLogin, raw({ type: 'audio/wav', limit:
   const utterance = await transcribe(checkClip(req.body), 'auto', key, signal)
   const step = await configuredAgentProvider().begin({
     utterance, tools: [entryTool], signal,
-    prompt: (req.query.languageOnly === 'true' ? 'Only select a language, never choose a destination. ' : '') + 'Classify the request to select a language or open a role. If the user asks for the caregiver demo, select demo. Never ask for names, emails, passwords or other credentials. Do not return transcripts or free-form replies.',
+    prompt: (req.query.languageOnly === 'true' ? 'Only select a language, never choose a destination. ' : '') + 'Classify the request to select a language or open caregiver login. If the user asks for the caregiver demo, select demo. Never ask for names, emails, passwords or other credentials. Do not return transcripts or free-form replies.',
   })
   const call = step.calls[0]
   if (step.calls.length !== 1 || call.name !== entryTool.name) {
@@ -189,10 +188,10 @@ auth.post('/local-evaluation/voice', limitLogin, raw({ type: 'audio/wav', limit:
   const args = object(call.args)
   if (Object.keys(args).some(field => field !== 'language' && field !== 'destination')) invalid('voice entry')
   const language = args.language === undefined ? undefined : choice(args, 'language', languages)
-  const destination = req.query.languageOnly === 'true' || args.destination === undefined ? undefined : choice(args, 'destination', ['caregiver', 'patient', 'admin', 'demo'])
+  const destination = req.query.languageOnly === 'true' || args.destination === undefined ? undefined : choice(args, 'destination', ['caregiver', 'patient', 'demo'])
   if (destination === 'demo') {
     signal.throwIfAborted()
-    return login(req, res, { email: demoEmail, password: evaluationPassword(req), role: 'caregiver' }, demoId, language)
+    return login(req, res, { email: demoEmail, password: evaluationPassword(req) }, demoId, language)
   }
   res.json({ data: { language, destination } })
 })

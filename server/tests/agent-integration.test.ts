@@ -28,6 +28,7 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   const path = `/patients/${patientId}/agent`
   const prefix = `Agent test ${randomBytes(5).toString('hex')}`
   const users: string[] = []
+  const patients: string[] = []
   const activityHistory: string[] = []
   let calls: AgentCall[] = []
   let providerCalls = 0
@@ -68,6 +69,7 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
     await database.query('DELETE FROM family_photos WHERE patient_id=$1 AND caption LIKE $2', [patientId, prefix + '%'])
     await database.query('DELETE FROM family_members WHERE patient_id=$1 AND name LIKE $2', [patientId, prefix + '%'])
     await database.query('DELETE FROM patient_activity_history WHERE id=ANY($1::uuid[])', [activityHistory])
+    await database.query('DELETE FROM patients WHERE id=ANY($1::uuid[])', [patients])
     await database.query('DELETE FROM users WHERE id=ANY($1::uuid[])', [users])
     await database.end()
   })
@@ -96,6 +98,18 @@ test('agent HTTP workflow with real PostgreSQL and mocked Gemini transport', { s
   const caregiver = await staff(true)
   const unassigned = await staff(false)
   const patientPreview = await staff(true)
+  await request('/admin/caregivers', 404, caregiver)
+  await request('/auth/signup', 404, caregiver, {})
+  await request('/auth/login', 400, undefined, {
+    role: 'admin', email: 'legacy-admin@example.com', password: 'not-a-real-password',
+  })
+  const createdPatient = await request('/patients', 201, caregiver, {
+    name: prefix + ' Patient', age: 68, city: 'Chennai',
+  })
+  patients.push(createdPatient.data.id)
+  assert.equal((await request('/patients', 200, caregiver)).data.some((patient: { id: string }) =>
+    patient.id === createdPatient.data.id), true)
+  await request(`/patients/${createdPatient.data.id}`, 404, unassigned)
   assert.equal(await request(path + '/caregiver', 200, caregiver).then(response => response.data.available), true)
   await request(path + '/caregiver/turn', 401, undefined, { utterance: 'test' })
   await request(path + '/caregiver/turn', 404, unassigned, { utterance: 'test' })

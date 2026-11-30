@@ -3,7 +3,7 @@ import { useLanguage } from './i18n'
 import { PasskeyButton } from './passkeys'
 import { VoiceEntry } from './voice-entry'
 import { savedLanguage, saveLanguage, speakGuidance } from './spoken-guidance'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { request, RequestError, type StaffSession } from './api-data'
 import { Badge, Brand, ButtonLink, Card, PageHeader } from './ui'
@@ -44,8 +44,8 @@ export function useStaffSession() {
     return () => { controller.abort(); window.removeEventListener('smaran-language', synchronize) }
   }, [accountId, accountLanguage])
 
-  async function signIn(role: StaffSession['role'], email: string, password: string) {
-    const profile = await request<StaffSession>('/auth/login', { method: 'POST', body: { role, email, password } })
+  async function signIn(email: string, password: string) {
+    const profile = await request<StaffSession>('/auth/login', { method: 'POST', body: { email, password } })
     setSignOutError('')
     setUser(profile)
   }
@@ -68,27 +68,28 @@ export function useStaffSession() {
   return { user, loading, acceptVoiceLogin: setUser, signIn, signOut, signingOut, signOutError, expire: () => setUser(null) }
 }
 
-export function StaffLogin({ role, session }: { role: StaffSession['role']; session: ReturnType<typeof useStaffSession> }) {
+export function StaffLogin({ session }: { session: ReturnType<typeof useStaffSession> }) {
   const { t } = useLanguage()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [demoFilled, setDemoFilled] = useState(false)
   type Credentials = { email: string; password: string }
   const [demo, setDemo] = useState<Credentials>()
-  const form = useRef<HTMLFormElement>(null)
   useEffect(() => {
     const controller = new AbortController()
-    request<{ enabled: boolean; admin?: Credentials; caregiver?: Credentials }>('/auth/demo-credentials', undefined,
+    request<{ enabled: boolean; caregiver?: Credentials }>('/auth/demo-credentials', undefined,
       AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
-      .then(result => { if (!controller.signal.aborted && result.enabled) setDemo(result[role]) }).catch(() => {})
+      .then(result => { if (!controller.signal.aborted && result.enabled) setDemo(result.caregiver) }).catch(() => {})
     return () => controller.abort()
-  }, [role])
+  }, [])
   const location = useLocation()
   const from = location.state?.from
-  const destination = typeof from === 'string' && (from === `/${role}` || from.startsWith(`/${role}/`))
-    && !from.startsWith(`/${role}/login`) ? from : `/${role}`
-  if (session.user?.role === role) return <Navigate to={destination} replace />
+  const destination = typeof from === 'string' && (from === '/caregiver' || from.startsWith('/caregiver/'))
+    && !from.startsWith('/caregiver/login') ? from : '/caregiver'
+  if (session.user?.role === 'caregiver') return <Navigate to={destination} replace />
 
-  const title = role === 'admin' ? 'Admin' : 'Caregiver'
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting || session.loading) return
@@ -96,10 +97,10 @@ export function StaffLogin({ role, session }: { role: StaffSession['role']; sess
     setSubmitting(true)
     setError('')
     try {
-      await session.signIn(role, String(body.get('email') ?? ''), String(body.get('password') ?? ''))
-      if (role === 'caregiver') speakGuidance(savedLanguage() ?? 'English', 'signedIn')
+      await session.signIn(String(body.get('email') ?? ''), String(body.get('password') ?? ''))
+      speakGuidance(savedLanguage() ?? 'English', 'signedIn')
     } catch (failure) {
-      if (role === 'caregiver') speakGuidance(savedLanguage() ?? 'English', 'error')
+      speakGuidance(savedLanguage() ?? 'English', 'error')
       setError(failure instanceof RequestError && [401, 429].includes(failure.status)
         ? failure.message : 'Sign-in is unavailable. Check that the local API is running and try again.')
     } finally {
@@ -110,22 +111,24 @@ export function StaffLogin({ role, session }: { role: StaffSession['role']; sess
   return <main className="centered container">
     <Brand />
     <Card className="login-card">
-      <Badge tone={role === 'admin' ? 'lavender' : 'sand'}>{title} access</Badge>
-      <PageHeader title={t(`${title} login`)} description={t('Sign in to open your workspace.')} />
-      {role === 'caregiver' && <VoiceEntry onLogin={session.acceptVoiceLogin} />}
-      {demo && <section className="demo-credentials" aria-label="Demo credentials for evaluators">
-        <p><code>{demo.email}</code> · <code>{demo.password}</code></p>
+      <Badge tone="sand">Caregiver access</Badge>
+      <PageHeader title={t('Caregiver login')} description={t('Sign in to open your workspace.')} />
+      <VoiceEntry onLogin={session.acceptVoiceLogin} />
+      {demo && <section className="demo-credentials" aria-labelledby="demo-credentials-title">
+        <h2 id="demo-credentials-title">Demo-only caregiver account</h2>
+        <p>Email: <code>{demo.email}</code></p>
+        <p>Password: <code>{demo.password}</code></p>
         <button type="button" className="button button-secondary" onClick={() => {
-          const emailField = form.current?.elements.namedItem('email')
-          const passwordField = form.current?.elements.namedItem('password')
-          if (emailField instanceof HTMLInputElement) emailField.value = demo.email
-          if (passwordField instanceof HTMLInputElement) passwordField.value = demo.password
-        }}>Use Demo Credentials</button>
+          setEmail(demo.email)
+          setPassword(demo.password)
+          setDemoFilled(true)
+        }}>Use demo caregiver account</button>
+        {demoFilled && <p role="status">Demo credentials filled. You can edit them, then select Sign in.</p>}
       </section>}
-      {role === 'caregiver' && !session.loading && <PasskeyButton onLogin={session.acceptVoiceLogin} />}
-      <form ref={form} className="demo-form staff-login-form" onSubmit={submit}>
-        <label>{t('Email')}<input name="email" type="email" autoComplete="username" required maxLength={254} /></label>
-        <label>{t('Password')}<input name="password" type="password" autoComplete="current-password" required maxLength={72} /></label>
+      {!session.loading && <PasskeyButton onLogin={session.acceptVoiceLogin} />}
+      <form className="demo-form staff-login-form" onSubmit={submit}>
+        <label>{t('Email')}<input name="email" type="email" autoComplete="username" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>
+        <label>{t('Password')}<input name="password" type="password" autoComplete="current-password" required maxLength={72} value={password} onChange={event => setPassword(event.target.value)} /></label>
         {error && <p role="alert" className="form-error">{t(error)}</p>}
         <button type="submit" className="button" disabled={submitting || session.loading}>{submitting ? 'Signing in…' : t('Sign in')}</button>
       </form>
@@ -135,7 +138,7 @@ export function StaffLogin({ role, session }: { role: StaffSession['role']; sess
 }
 
 export function StaffGate({ role, session, children }: {
-  role: StaffSession['role']
+  role: 'caregiver'
   session: ReturnType<typeof useStaffSession>
   children: React.ReactNode
 }) {

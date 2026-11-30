@@ -5,8 +5,8 @@ import type { AlbumPhoto, FamilyCollection, FamilyMember } from './family-data'
 import type { PatientSchedule, ScheduleEntry } from './schedule-data'
 import type { Story, StoryLibrary } from './story-data'
 
-type ApiPatient = Omit<DemoPatient, 'caregiverId' | 'age'> & { caregiverIds?: string[]; age: number | null }
-export type StaffSession = Caregiver & { role: 'admin' | 'caregiver'; interfaceLanguage?: string | null }
+type ApiPatient = Omit<DemoPatient, 'age'> & { age: number | null }
+export type StaffSession = Caregiver & { role: 'caregiver'; interfaceLanguage?: string | null }
 type ApiStory = Story & { enabled: boolean }
 type StoryPreferences = Omit<StoryLibrary, 'custom' | 'samples' | 'history'>
 export type CatalogEntry = { id: string; name: string; description: string; enabled: boolean }
@@ -37,7 +37,6 @@ export async function request<T>(path: string, options?: { method: string; body?
 
 type PatientData = { family: FamilyCollection; schedule: PatientSchedule; activity: ActivitySettings; library: StoryLibrary; history: ActivityPlay[] }
 type ApiData = {
-  caregivers: Caregiver[]
   patients: DemoPatient[]
   caregiverProfile?: Caregiver
   catalog: CatalogEntry[]
@@ -82,30 +81,19 @@ async function loadPatient(id: string, signal: AbortSignal): Promise<PatientData
 }
 
 async function load(user: StaffSession, signal: AbortSignal): Promise<ApiData> {
-  if (user.role === 'admin') {
-    const [rows, caregivers] = await Promise.all([
-      request<ApiPatient[]>('/admin/patients', undefined, signal),
-      request<Caregiver[]>('/admin/caregivers', undefined, signal),
-    ])
-    return {
-      patients: rows.map(({ caregiverIds, age, ...patient }) => ({ ...patient, age: age ?? undefined, caregiverId: caregiverIds?.[0] ?? '' })),
-      caregivers, catalog: [], records: {},
-    }
-  }
-
   const [rows, catalog] = await Promise.all([
     request<ApiPatient[]>('/patients', undefined, signal), request<CatalogEntry[]>('/activities', undefined, signal),
   ])
   const [caregiverProfile] = await Promise.all([
     request<Caregiver>('/caregiver/profile', undefined, signal),
   ])
-  const patients = rows.map(({ age, ...patient }) => patientWithPhoto({ ...patient, age: age ?? undefined, caregiverId: user.id }))
+  const patients = rows.map(({ age, ...patient }) => patientWithPhoto({ ...patient, age: age ?? undefined }))
   const records = Object.fromEntries(await Promise.all(patients.map(async ({ id }) => [id, await loadPatient(id, signal)])))
   const profile = {
     ...caregiverProfile,
     imageUrl: caregiverProfile.imageVersion ? '/api/caregiver/profile/photo?v=' + caregiverProfile.imageVersion : undefined,
   }
-  return { patients, catalog, records, caregivers: [], caregiverProfile: profile }
+  return { patients, catalog, records, caregiverProfile: profile }
 }
 
 type Item = { id: string }
@@ -235,13 +223,6 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
 
   const refreshRef = useRef<(id: string) => Promise<void>>(async () => undefined)
   refreshRef.current = refreshPatient
-  async function adminWrite(path: string, method: string, body: unknown) {
-    if (user?.role !== 'admin' || state.mode !== 'api') return false
-    return perform(async () => { await request(path, { method, body }) }, async () => {
-      setState({ mode: 'api', data: await load(user, AbortSignal.timeout(12000)) })
-    })
-  }
-
   const refreshLatest = useRef<() => Promise<void>>(async () => undefined)
   refreshLatest.current = async () => {
     if (!user || busy.current) return
@@ -269,9 +250,7 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
       } catch {
         return
       }
-      if (user.role === 'admin' || change.userId === user.id) {
-        void refreshLatest.current()
-      } else if (change.table === 'caregiver_patient_assignments') {
+      if (change.userId === user.id || change.table === 'caregiver_patient_assignments') {
         void refreshLatest.current()
       } else if (change.patientId) {
         void refreshRef.current(change.patientId)
@@ -283,12 +262,13 @@ export function useApiData(user: StaffSession | null, onExpired: () => void) {
   return {
     state, pending, error, reloadRequired, refreshPatient,
     retry: () => { setState({ mode: 'loading' }); setAttempt(current => current + 1) },
-    saveCaregiver: (person: Caregiver, password?: string) => adminWrite(
-      person.id ? `/admin/caregivers/${person.id}` : '/admin/caregivers', person.id ? 'PUT' : 'POST', { ...person, password },
-    ),
-    assignCaregiver: (id: string, caregiverId: string) => adminWrite(
-      `/admin/patients/${id}/assignment`, 'PUT', { caregiverId: caregiverId || null },
-    ),
+    createPatient: (patient: { name: string; age?: number; city: string }) => {
+      if (!user || state.mode !== 'api') return Promise.resolve(false)
+      return perform(
+        async () => { await request('/patients', { method: 'POST', body: patient }) },
+        async () => { setState({ mode: 'api', data: await load(user, AbortSignal.timeout(12000)) }) },
+      )
+    },
     saveProfile: (patient: DemoPatient) => write(patient.id, async path => {
       const image = patient.photo ? await encodePhoto(patient.photo) : undefined
       const { photo: _photo, ...record } = patient

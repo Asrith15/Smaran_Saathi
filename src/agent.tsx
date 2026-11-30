@@ -426,9 +426,13 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
     }
   }
 
+  const visibleIssue = /server environment|speech key/i.test(config?.issue || '')
+    ? 'The agent is temporarily unavailable.'
+    : config?.issue || 'The agent is temporarily unavailable.'
+
   return <Card className="agent-panel">
     <h2>{label(patientRole ? 'Ask SmaranSaathi' : 'Caregiver agent')}</h2>
-    {!config ? <p role="status">{label('Checking agent availability…')}</p> : !config.available ? <p role="alert">{label(config.issue || 'The agent is temporarily unavailable.')}</p> : <>
+    {!config ? <p role="status">{label('Checking agent availability…')}</p> : !config.available ? <p role="alert">{label(visibleIssue)}</p> : <>
       <div className="agent-settings">{children}</div>
       <div className="action-row">
         {config.voice && <button type="button" className="button button-secondary" onClick={() => void testSpeaker()} disabled={active}>{label('Test speaker')}</button>}
@@ -448,7 +452,7 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
             else window.speechSynthesis?.cancel()
           }}>🔊 {label('Hear guidance')}</button>}
       </div>
-      {!config.voice && <p>{label('Set SARVAM_API_KEY in the server environment and restart the API.')}</p>}
+      {!config.voice && <p>{label('The agent is temporarily unavailable.')}</p>}
       {!patientRole && <div className="action-row">
         <button type="button" className="button button-secondary" onClick={() => send(undefined, label("Get today's patient update"), true)}
           disabled={active}>{label("Get today's patient update")}</button>
@@ -479,6 +483,5 @@ function AgentPanel({ role, patient, language, refresh, expire, children, signOu
       <button type="button" className="button button-secondary" onClick={() => void testMicrophone()} disabled={active || microphoneTest}>{label('Test microphone')}</button>
     </div>
     <p>{label('Say a short phrase. Nothing is sent to the server.')}</p>
-    <p>{label('This test only checks microphone capture; agent voice also requires a server-side SARVAM_API_KEY.')}</p>
   </Card>
 }

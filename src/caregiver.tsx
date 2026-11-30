@@ -6,6 +6,7 @@ import { Metric, RecordList } from './workspace'
 import type { Caregiver, DemoPatient } from './demo'
 
 export const caregiverSections = [
+  { path: 'patients', title: 'Patients', description: 'Add and manage the patients in your care.' },
   { path: 'profile', title: 'Patient Profile', description: 'View and edit profiles and preferences for your assigned patients.' },
   { path: 'family', title: 'Family & Photos', description: 'Manage family contacts and familiar photos.' },
   { path: 'routines', title: 'Routines', description: 'Build daily routines for assigned patients.' },
@@ -18,15 +19,74 @@ export const caregiverSections = [
 export function CaregiverOverview({ caregiver, patients }: { caregiver?: Caregiver; patients: DemoPatient[] }) {
   const { t: tr } = useLanguage()
   return <>
-    <PageHeader title={tr("Caregiver workspace")} description={`View the patients assigned to ${caregiver?.name ?? 'the demo caregiver'}.`} />
+    <PageHeader title={tr("Caregiver workspace")} description={`Manage the patients in ${caregiver?.name ?? 'your'} care.`} />
     <PasskeyButton enroll />
     <div className="metric-grid"><Metric label="Assigned patients" value={patients.length} /></div>
-    <Card className="panel"><h2>Assigned patients</h2><RecordList empty="There are no patients to show.">
+    <Card className="panel"><h2>Your patients</h2><RecordList empty="There are no patients to show.">
       {patients.map(patient => <li className="record" key={patient.id}>
         <div><h3>{patient.name}</h3><p>{[patient.age === undefined ? '' : `Age ${patient.age}`, patient.city].filter(Boolean).join(' · ') || 'Details unset'}</p></div>
         <ButtonLink to={`profile?patient=${encodeURIComponent(patient.id)}`} secondary>View profile<span className="sr-only"> for {patient.name}</span></ButtonLink>
       </li>)}
     </RecordList></Card>
+  </>
+}
+
+export function PatientManagement({ patients, onCreate }: {
+  patients: DemoPatient[]
+  onCreate: (patient: { name: string; age?: number; city: string }) => Promise<boolean>
+}) {
+  const [pending, setPending] = useState(false)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const name = String(data.get('name') ?? '').trim()
+    const rawAge = String(data.get('age') ?? '').trim()
+    const age = rawAge ? Number(rawAge) : undefined
+    if (!name || (age !== undefined && (!Number.isInteger(age) || age < 0 || age > 130))) {
+      setError('Enter a patient name and a valid age, if known.')
+      return
+    }
+
+    setPending(true)
+    setError('')
+    setStatus('')
+    try {
+      if (await onCreate({ name, age, city: String(data.get('city') ?? '').trim() })) {
+        form.reset()
+        setStatus(`${name} was added to your patients.`)
+      }
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <>
+    <PageHeader title="Patients" description="Add and manage the patients in your care. Each patient has separate profile, family, schedule, activity, and story settings." />
+    <Card className="panel">
+      <h2>Add a patient</h2>
+      <form className="demo-form" onSubmit={create}>
+        <label>Full name<input name="name" required maxLength={100} /></label>
+        <label>Age (optional)<input name="age" type="number" min={0} max={130} step={1} /></label>
+        <label>City (optional)<input name="city" maxLength={100} /></label>
+        {error && <p role="alert" className="form-error">{error}</p>}
+        <button className="button" disabled={pending}>{pending ? 'Adding patient…' : 'Add patient'}</button>
+      </form>
+    </Card>
+    <p role="status" className="feedback">{status}</p>
+    <Card className="panel">
+      <h2>Your patients</h2>
+      <RecordList empty="There are no patients yet. Add a patient to get started.">
+        {patients.map(patient => <li className="record" key={patient.id}>
+          <div><h3>{patient.name}</h3><p>{[patient.age === undefined ? '' : `Age ${patient.age}`, patient.city].filter(Boolean).join(' · ') || 'Details unset'}</p></div>
+          <ButtonLink to={`/caregiver/profile?patient=${encodeURIComponent(patient.id)}`} secondary>Open profile<span className="sr-only"> for {patient.name}</span></ButtonLink>
+        </li>)}
+      </RecordList>
+    </Card>
   </>
 }
 

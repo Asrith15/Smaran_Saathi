@@ -2,9 +2,9 @@
 
 ## Before the demo
 
-- Follow the [README setup](../README.md#manual-backend-and-postgresql-development) to install dependencies, start PostgreSQL, migrate, seed, and bootstrap the two fictional staff accounts. Keep the database and staff passwords in the ignored local environment file. Run the API and Vite in separate terminals.
+- Follow the [README setup](../README.md#manual-backend-and-postgresql-development) to install dependencies, start PostgreSQL, migrate, seed, and bootstrap the fictional caregiver account. Keep the database and caregiver password in the ignored local environment file. Run the API and Vite in separate terminals.
 - Check `/api/health` for `"database":"connected"`. Run `npm run test:voice`, `npm run build`, and `npm run server:build`.
-- Sign in as `caregiver@smaransaathi.demo`. Confirm Meena Paati’s profile, Kavitha and Arjun, the **Tea in the garden** photo placeholder, the **Afternoon tea** voice reminder, and the story library. Sign in as `admin@smaransaathi.demo` separately if you plan to show assignments.
+- Sign in as `caregiver@smaransaathi.demo`. Confirm the login page's demo-fill button populates the fields without submitting. In **Patients**, add a fictional patient and confirm it appears alongside Meena Paati; open each profile to verify patient selection. Confirm Meena Paati’s profile, Kavitha and Arjun, the **Tea in the garden** photo placeholder, the **Afternoon tea** voice reminder, and the story library.
 - For live voice, configure the server’s Sarvam key, restart the API, and rehearse from the same browser and microphone you’ll use on stage. Check provider credits, network, input and output volume, and microphone permission. Use fictional utterances. If voice is unavailable, sign out for the built-in voice simulation or use the visual controls in the caregiver preview.
 - Check at tablet size. Use the language picker to choose English for the script below or Tamil for a rehearsed Tamil demo. Ensure **Afternoon tea** is still open for the patient's local date. If rehearsal marked it Done, create a fresh fictional reminder or reset the isolated local demo database using the [README reset procedure](../README.md#database-migrations-and-demo-data). Reseeding preserves existing records and reminder state.
 - Smoke test one short Companion turn, one activity prompt, story Play/Pause, family readout, and reminder controls. Check that you can stop and return to Patient Home after each. Live voice actions share a per-caregiver limit, so keep rehearsal short or allow the request window to reset.
@@ -25,10 +25,12 @@
 
 Measured locally against an isolated PostgreSQL database with fictional test fixtures. Browser coverage used Chromium and synthetic microphone audio. Sarvam responses were simulated.
 
+The results below are historical for the earlier demo flow. The caregiver-only and multi-patient changes in this update still require a fresh database-backed/browser run; the current automated integration test now covers the new patient-creation and isolation behavior when run against a disposable database.
+
 | Status | Checks |
 | --- | --- |
 | Passed | Clean migrations and repeat seeding, database health, frontend and backend TypeScript builds, and automated voice and patient authorization regressions. Vite emitted React Router directive warnings and completed the build. |
-| Passed | Admin and caregiver login/logout, assignment, cross-role and unassigned access, profile persistence, origin checks, session revocation and expiry, and login rate limiting. |
+| Passed | Caregiver login/logout, caregiver-scoped patient access, profile persistence, origin checks, session revocation and expiry, and login rate limiting. |
 | Passed | Six-language guest onboarding, persistence, changing language, mobile, tablet and desktop layout, keyboard language selection, visible focus, browser reduced motion, simulated voice, and assigned patient browser flows for Companion, activities, stories, family and schedule. These covered recording, replay or slow speech where supported, exit, permission or provider fallback, family unknown-answer fallback, and reminder CRUD and local-date state. Family photo editing and caregiver story creation were exercised. |
 | Passed | Synthetic server-only key absent from the built frontend. Local environment files are Git-ignored. Review of runtime logs, migrations, browser storage and voice routes found no app persistence path for audio, transcripts, questions or generated replies. Browser storage holds the language selection. |
 | Failed | A historical pre-auth integration script expected anonymous `/api/demo-context` access. The current build returned 401 as intended. The first auth API run shared the browser test’s login budget and got 429 earlier than expected. The same auth checks passed on an isolated API process. |

@@ -12,8 +12,7 @@ let stopped = false
 
 function publish(change: Change) {
   for (const subscriber of subscribers) {
-    const allowed = subscriber.user.role === 'admin'
-      || (change.patientId && subscriber.patients.has(change.patientId))
+    const allowed = (change.patientId && subscriber.patients.has(change.patientId))
       || change.caregiverId === subscriber.user.id
       || change.userId === subscriber.user.id
     if (!allowed) continue

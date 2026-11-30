@@ -1,10 +1,9 @@
 import { createAgentRouter } from './agent-api.ts'
 import { getActivityPreferences, saveActivityPreferences, saveProfile } from './patient-settings.ts'
 import { json, Router, type ErrorRequestHandler } from 'express'
-import { adminApi } from './admin-api.ts'
 import { auth, emailAddress, requireStaff, verifyOrigin, type Staff } from './auth.ts'
 import { database } from './database.ts'
-import { getPatient, listPatients } from './patients-repository.ts'
+import { createPatient, getPatient, listPatients } from './patients-repository.ts'
 import { scheduleApi } from './schedule-voice.ts'
 import { voiceApi } from './voice-api.ts'
 import { patientResources } from './patient-resources.ts'
@@ -22,10 +21,9 @@ api.use((_req, res, next) => {
 
 api.use(verifyOrigin)
 api.use('/auth', auth)
-api.use('/admin', adminApi)
 api.get('/events', requireStaff(), async (_req, res) => {
   const user = res.locals.user as Staff
-  const patientIds = user.role === 'admin' ? [] : (await database.query<{ patient_id: string }>(
+  const patientIds = (await database.query<{ patient_id: string }>(
     'SELECT patient_id FROM caregiver_patient_assignments WHERE caregiver_id=$1', [user.id],
   )).rows.map(row => row.patient_id)
   openChangeStream(_req, res, user, patientIds)
@@ -33,6 +31,16 @@ api.get('/events', requireStaff(), async (_req, res) => {
 api.use(requireStaff('caregiver'))
 
 api.get('/patients', async (_req, res) => res.json({ data: await listPatients(res.locals.user.id) }))
+api.post('/patients', async (req, res) => {
+  const body = object(req.body)
+  const age = body.age == null ? null : integer(body, 'age', 0, 130)
+  const patient = await createPatient(res.locals.user.id, {
+    name: text(body, 'name', 100, true),
+    age,
+    city: text(body, 'city', 100),
+  })
+  res.status(201).json({ data: patient })
+})
 api.get('/caregiver/profile', async (_req, res) => {
   const { rows: [profile] } = await database.query(`
     SELECT id, name, email, phone, address, image_version AS "imageVersion", profile_version AS version, active

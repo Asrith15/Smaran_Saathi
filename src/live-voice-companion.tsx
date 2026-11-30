@@ -68,12 +68,7 @@ function LiveCompanion({ patient, useDemo }: { patient: DemoPatient; useDemo: ()
     } catch (error) {
       if (current.signal.aborted) return
       setPhase('Error')
-      const issue = error instanceof RequestError && [
-        'Set SARVAM_API_KEY in the server environment and restart the API.',
-        'The configured speech key was rejected. Ask an administrator to check SARVAM_API_KEY.',
-        'The speech provider quota was reached. Ask an administrator to check provider billing.',
-      ].includes(error.message)
-      setFeedback(issue && error instanceof RequestError ? t(error.message)
+      setFeedback(error instanceof RequestError && error.status === 503 ? t('The agent is temporarily unavailable.')
         : error instanceof RequestError && error.status === 422 ? t('I didn’t catch that. Please try saying it another way.')
         : t('The agent is temporarily unavailable.'))
     } finally {
@@ -194,7 +189,9 @@ export function VoiceCompanion({ patient, connectedPatient }: { patient?: DemoPa
       AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
       .then(value => {
         if (controller.signal.aborted) return
-        setIssue(value.issue ?? '')
+        setIssue(/server environment|speech key/i.test(value.issue ?? '')
+          ? 'The agent is temporarily unavailable.'
+          : value.issue ?? '')
         setMode(value.available ? 'live' : 'unavailable')
       })
       .catch(() => {

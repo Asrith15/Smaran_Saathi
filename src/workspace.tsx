@@ -7,11 +7,11 @@ import { Brand, Card } from './ui'
 type Section = { path: string; title: string }
 
 export function Workspace({ role, sections, pending, error, blocked, onRetry, reloadRequired, onSignOut, signingOut, agent }: {
-  role: 'admin' | 'caregiver'; sections: Section[]; connected?: boolean; pending?: boolean
+  role: 'caregiver'; sections: Section[]; connected?: boolean; pending?: boolean
   agent?: ReactNode; reloadRequired?: boolean; error?: string; blocked?: 'loading' | 'error'; onRetry?: () => void; onSignOut?: () => void; signingOut?: boolean
 }) {
   const { t: tr, language } = useLanguage()
-  const name = role === 'admin' ? 'Admin' : 'Caregiver'
+  const name = 'Caregiver'
   return <div className={`workspace workspace-${role}`}>
     <aside className="sidebar">
       <Brand />

@@ -51,7 +51,7 @@ export function VoiceEntry({ onLogin, languageOnly = false }: { onLogin?: (profi
         speakGuidance(next, 'signedIn')
         onLogin?.(result as StaffSession)
         navigate('/caregiver')
-      } else if (result.destination === 'caregiver' || result.destination === 'admin') navigate('/' + result.destination + '/login')
+      } else if (result.destination === 'caregiver') navigate('/caregiver/login')
       else if (result.destination === 'patient') navigate('/patient')
       else if (result.language === next) speakGuidance(next, 'languageChanged')
       setPhase('Ready')

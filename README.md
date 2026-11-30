@@ -16,10 +16,9 @@ The first start downloads the Node.js, PostgreSQL, and Nginx images and the npm 
 
 | Login page | Demo email | Password |
 | --- | --- | --- |
-| `/admin/login` | `admin@smaransaathi.demo` | `Admin@123` |
 | `/caregiver/login` | `caregiver@smaransaathi.demo` | `Caregiver@123` |
 
-Each login page displays **Use Demo Credentials**. Local voice entry is optional and uses Sarvam and Gemini for language selection and sign-in requests. Enable it by following the [voice-first access guide](docs/voice-access.md). Passwords and passkey responses go only to the authentication API.
+The caregiver login page displays the local demo credentials and **Use demo caregiver account** fills the form without signing in. Demo credentials are available only in local evaluation mode. Local voice entry is optional and uses Sarvam and Gemini for language selection and sign-in requests. Enable it by following the [voice-first access guide](docs/voice-access.md). Passwords and passkey responses go only to the authentication API.
 
 Patient Demo is available from the home page and uses fictional sample records. PostgreSQL records and uploaded family photos are retained in Docker named volumes across ordinary restarts. Stop the app with `docker compose down` and restart it with `docker compose up -d`. **Do not use `docker compose down --volumes` for a routine restart**; deleting volumes permanently removes demo records, edits, reminders, sessions, and photos.
 
@@ -47,14 +46,13 @@ Open the URL printed by Vite. Use `npm run build` for TypeScript checking and a 
 | Route | Experience |
 | --- | --- |
 | `/` | Landing page and experience selection |
-| `/admin/login`, `/admin` | Staff sign-in and admin overview |
-| `/caregiver/login`, `/caregiver` | Staff sign-in and assigned-patient overview |
-| `/admin/caregivers`, `/admin/patients`, `/admin/system-status` | Caregiver accounts, patient assignments, and demo service status |
+| `/caregiver/login`, `/caregiver` | Caregiver sign-in and patient overview |
+| `/caregiver/patients` | Add and manage multiple patients for the signed-in caregiver |
 | `/caregiver/profile`, `/caregiver/{family,routines,reminders,activities,stories,settings}` | Editable patient and caregiver profiles, family members, photo albums, routines, reminders, persistent activity history, story library, and sign-in security |
 | `/patient`, `/patient/family`, `/patient/today`, `/patient/activities`, `/patient/stories` | Patient demo, family view, today’s schedule, four playable activities, and stories |
 | `/patient/companion` | Sarvam voice for an assigned patient preview, with a standalone simulation |
 
-The standalone, signed-out demo needs no API keys and uses fictional sample data held in browser memory. Staff-authenticated caregiver changes persist in PostgreSQL: patient details include date of birth, contact and emergency contacts, profile photos, preferences, family and album photos, schedules, stories, activity settings, and activity history; caregiver settings include contact details and a profile photo. Uploaded images are validated and stored with the records. PostgreSQL notifications and an authenticated server-sent event stream refresh connected workspaces when an assigned patient or caregiver profile changes. Concurrent profile edits use version checks and reject stale saves rather than silently overwriting them. Reminders open manually and send no scheduled alerts. Voice and agent actions need configured provider keys; other caregiver features work without them.
+The standalone, signed-out demo needs no API keys and uses fictional sample data held in browser memory. The single caregiver account can create and manage multiple patients from **Patients**. Each patient's details, profile preferences, family and album photos, schedules, stories, activity settings, and activity history are stored separately in PostgreSQL and accessible only to that caregiver. Caregiver settings include contact details and a profile photo. Uploaded images are validated and stored with the records. PostgreSQL notifications and an authenticated server-sent event stream refresh connected workspaces when a patient or caregiver profile changes. Concurrent profile edits use version checks and reject stale saves rather than silently overwriting them. Reminders open manually and send no scheduled alerts. Voice and agent actions need configured provider keys; other caregiver features work without them.
 
 Patient Mode asks for a language on first entry and remembers it in browser local storage. The Companion, activities, stories, family details, and schedule readouts can use the configured voice services for an assigned patient preview. Scheduled notifications and background reminder delivery are not implemented.
 
@@ -114,9 +112,9 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 1. Start PostgreSQL, then run `npm run db:migrate` and `npm run db:seed`.
 2. In a local-only `.env`, set `EVALUATION_MODE=true` and `AUTH_ALLOW_DEMO_SETUP=true`, then configure demo passwords. The explicit local setup hashes passwords and fills only missing demo-account hashes; it never replaces an existing password and refuses to run with `NODE_ENV=production`.
 3. Run `npm run auth:setup-demo`.
-4. Run `npm run server:dev` and `npm run dev` in separate terminals and open the Vite URL. Sign in on the matching Admin or Caregiver login page. Vite proxies `/api` to loopback using `SERVER_PORT` (default 3001).
+4. Run `npm run server:dev` and `npm run dev` in separate terminals and open the Caregiver login page. Vite proxies `/api` to loopback using `SERVER_PORT` (default 3001).
 
-Admin can create, edit, or deactivate caregivers, reset their passwords, and update a patient's single assignment through the current UI. Caregivers can read and update assigned patients only. A signed-in caregiver opening Patient Mode sees the seeded demo patient if assigned to them, otherwise their first assigned patient. With no caregiver session or assigned patient, Patient Mode uses fictional bundled content. The Companion, activities, stories, and Family & Photos can use live voice after server-side Sarvam setup. Assigned caregivers can upload and replace family images in PostgreSQL. Records without an uploaded image show a placeholder.
+There is no public signup flow. The application has one staff-facing role, Caregiver; the demo caregiver can add multiple patient records from the caregiver workspace. Each new patient is assigned to the authenticated caregiver in the same database transaction that creates the patient. All reads and edits remain scoped to that caregiver's assignments. Existing legacy Admin database records are not deleted, but Admin login and API access are no longer supported. Patient Mode uses the seeded demo patient when available, otherwise the caregiver's first assigned patient. With no caregiver session or assigned patient, Patient Mode uses fictional bundled content. The Companion, activities, stories, and Family & Photos can use live voice after server-side Sarvam setup. Caregivers can upload and replace family images in PostgreSQL. Records without an uploaded image show a placeholder.
 
 ### Session and deployment settings
 
@@ -133,14 +131,10 @@ Except health and deletes, success responses use `{"data": ...}`. GET and PUT re
 | Route | Methods | Data |
 | --- | --- | --- |
 | `/api/health` | GET | Health JSON described above |
-| `/api/auth/login` | POST | Accepts `{email,password,role}`; sets the cookie and returns a staff profile |
+| `/api/auth/login` | POST | Accepts `{email,password}`; sets the caregiver session cookie and returns a staff profile. Legacy `{role:"caregiver"}` is accepted; other roles are rejected. |
 | `/api/auth/session` | GET | Returns `{id,name,email,role,active}` for a valid session |
 | `/api/auth/logout` | POST | Revokes the session and clears the cookie; returns 204 |
-| `/api/admin/caregivers` | GET, POST | Admin-only list and creation. POST accepts `{name,email,password}` |
-| `/api/admin/caregivers/:id` | PUT | Admin-only update of `{name,email,active,password?}` |
-| `/api/admin/patients` | GET | Admin-only patient summaries with `caregiverIds` |
-| `/api/admin/patients/:id/assignment` | PUT | Admin-only assignment of `{caregiverId}` or `{caregiverId:null}` |
-| `/api/patients` | GET | Patient array scoped to the authenticated caregiver |
+| `/api/patients` | GET, POST | GET lists the authenticated caregiver's patients. POST creates and assigns one patient using `{name,age?,city?}`. |
 | `/api/patients/:patientId` | GET, PUT | `{id, name, age, city, profile}`; PUT accepts the shape returned by GET, with optional or null age |
 | `/api/activities` | GET | Catalog array with `id, name, category, description, difficulty, enabled` |
 | `/api/patients/:patientId/activity-preferences` | GET, PUT | `{enabled, favorites, categories}`; the first two fields map catalog IDs to booleans |

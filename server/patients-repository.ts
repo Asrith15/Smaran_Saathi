@@ -57,6 +57,28 @@ export async function getPatient(id: string, caregiverId: string) {
   `, [id, caregiverId])).rows[0]
 }
 
+export async function createPatient(caregiverId: string, patient: { name: string; age: number | null; city: string }) {
+  const client = await database.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows: [created] } = await client.query(`
+      INSERT INTO patients (name, age, city) VALUES ($1, $2, $3)
+      RETURNING ${profileFields}
+    `, [patient.name, patient.age, patient.city || null])
+    await client.query(
+      'INSERT INTO caregiver_patient_assignments (caregiver_id, patient_id) VALUES ($1, $2)',
+      [caregiverId, created.id],
+    )
+    await client.query('COMMIT')
+    return created
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 export async function updatePatient(id: string, fields: unknown[], image?: {
   image_bytes: Buffer | null; image_type: string | null; image_version: string | null
 }, expectedVersion?: number) {
