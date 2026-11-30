@@ -2,7 +2,6 @@ import { createApiApp } from './app.ts'
 import { database } from './database.ts'
 import { startChangeListener, stopChangeListener } from './realtime.ts'
 
-// Version: v20261130_0400 - Force rebuild
 const host = process.env.SERVER_HOST ?? '127.0.0.1'
 const port = Number(process.env.SERVER_PORT ?? '3001')
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
