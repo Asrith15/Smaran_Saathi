@@ -66,6 +66,8 @@ export function requireStaff(role?: Staff['role']): RequestHandler {
 
 export const verifyOrigin: RequestHandler = (req, _res, next) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
+  // Allow setup-demo without origin check on initial deployment
+  if (req.url.includes('/setup-demo')) return next()
   const origin = req.get('Origin')
   const configured = process.env.AUTH_ORIGIN
   const local = origin && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin)
@@ -216,4 +218,24 @@ auth.post('/logout', async (req, res) => {
     await database.query('DELETE FROM staff_sessions WHERE token_hash=$1', [token])
   }
   res.clearCookie(cookieName, cookieOptions).status(204).end()
+})
+
+auth.post('/setup-demo', async (_req, res) => {
+  // Allow demo setup on first deployment
+  const adminPassword = process.env.AUTH_DEMO_ADMIN_PASSWORD
+  const caregiverPassword = process.env.AUTH_DEMO_CAREGIVER_PASSWORD
+  if (!adminPassword || !caregiverPassword) {
+    throw new ApiError(500, 'Demo passwords not configured.')
+  }
+  if (Buffer.byteLength(adminPassword) > 72 || Buffer.byteLength(caregiverPassword) > 72) {
+    throw new ApiError(500, 'Demo passwords exceed 72 UTF-8 bytes.')
+  }
+  const [admin, caregiver] = await Promise.all([hash(adminPassword, 12), hash(caregiverPassword, 12)])
+  const result = await database.query(`
+    UPDATE users SET password_hash = CASE role WHEN 'admin' THEN $1 ELSE $2 END
+    WHERE ((id='10000000-0000-4000-8000-000000000001' AND role='admin')
+      OR (id='10000000-0000-4000-8000-000000000002' AND role='caregiver'))
+      AND password_hash IS NULL
+  `, [admin, caregiver])
+  res.json({ data: { configured: result.rowCount } })
 })
