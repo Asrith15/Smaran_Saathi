@@ -17,7 +17,21 @@ const patient = Router({ mergeParams: true })
 
 api.use((_req, res, next) => {
   res.set('Cache-Control', 'no-store')
+  // Enable CORS for Vercel frontend
+  const origin = _req.get('Origin')
+  const configured = process.env.AUTH_ORIGIN
+  if (configured && origin === configured) {
+    res.set('Access-Control-Allow-Origin', origin)
+    res.set('Access-Control-Allow-Credentials', 'true')
+    res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  }
   next()
+})
+
+// Handle CORS preflight
+api.options('*', (_req, res) => {
+  res.sendStatus(200)
 })
 
 api.use(verifyOrigin)
