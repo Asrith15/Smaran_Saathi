@@ -4,7 +4,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "http://localhost:3001/api/$1"
+      "destination": "https://kuralcombo.onrender.com/api/$1"
     },
     {
       "source": "/(.*)",
